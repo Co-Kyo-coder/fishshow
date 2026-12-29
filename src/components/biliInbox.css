@@ -1,0 +1,357 @@
+.bili-inbox {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bili-inbox h1 {
+  font-size: var(--text-display);
+  line-height: 1.05;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+}
+.bili-login,
+.bili-connected {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--element-gap);
+}
+.bili-inbox .bili-login {
+  padding: 0;
+  margin-top: 24px;
+}
+.bili-login-body {
+  grid-column: span 7;
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 16px;
+  padding: 48px;
+}
+.bili-login-body h2 {
+  font-size: var(--text-heading-lg);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+.bili-login-body .button {
+  margin-top: 16px;
+}
+.bili-login-body small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bili-qr {
+  grid-column: span 5;
+  min-height: 288px;
+  display: grid;
+  place-items: center;
+  background: var(--ink);
+  color: var(--canvas);
+  padding: 32px;
+}
+.bili-qr svg {
+  max-width: 100%;
+  height: auto;
+}
+.bili-qr svg[role="img"] {
+  background: var(--canvas);
+}
+.bili-connected {
+  align-items: start;
+  gap: 24px;
+}
+.bili-settings {
+  grid-column: span 4;
+}
+.bili-feed {
+  grid-column: span 8;
+}
+.bili-settings,
+.bili-feed {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.bili-connected :is(header, .bili-feed-filter),
+.bili-items li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.bili-inbox:has(.bili-settings) .page-heading {
+  margin-bottom: 24px;
+}
+.bili-connected h2 {
+  margin-bottom: 8px;
+}
+.bili-settings > header small {
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--ink);
+  color: var(--color-mint);
+  padding: 4px 8px;
+  letter-spacing: 0.12em;
+}
+.bili-sources {
+  padding: 0;
+  margin: 0;
+  border: none;
+  min-width: 0;
+}
+.bili-sources legend {
+  padding: 0;
+  font-weight: 700;
+}
+.bili-settings > div {
+  border-top: var(--rule);
+  padding-top: 16px;
+}
+.bili-settings label,
+.choice-actions label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  cursor: pointer;
+  margin: 8px 0;
+}
+.bili-schedule,
+.bili-hint,
+.bili-items p,
+.bili-settings details {
+  font-size: 14px;
+  margin-top: 8px;
+}
+.bili-settings details {
+  margin-top: 16px;
+}
+.bili-settings ul {
+  padding-left: 16px;
+}
+.bili-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bili-items li {
+  border-top: var(--rule);
+  padding: 16px 0;
+}
+.bili-items li:last-child {
+  padding-bottom: 0;
+}
+.bili-items li > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.bili-items time {
+  display: inline-block;
+  margin-left: 16px;
+}
+.bili-empty {
+  padding: 32px 0;
+  display: grid;
+  gap: 16px;
+  border-top: var(--rule);
+}
+@media (max-width: 1150px) {
+  .bili-settings {
+    grid-column: span 5;
+  }
+  .bili-feed {
+    grid-column: span 7;
+  }
+  .bili-login-body {
+    padding: 32px;
+  }
+}
+@media (max-width: 940px), (max-height: 720px) {
+  .bili-login-body,
+  .bili-qr {
+    padding: 24px;
+  }
+  .bili-login-body h2 {
+    font-size: 24px;
+  }
+  .bili-login-body .button {
+    margin-top: 0;
+  }
+}
+@media (max-width: 720px) {
+  .bili-settings,
+  .bili-feed,
+  .bili-login-body,
+  .bili-qr {
+    grid-column: 1/-1;
+  }
+  .bili-inbox .bili-login {
+    gap: 0;
+  }
+  .bili-qr {
+    grid-row: 1;
+    min-height: 272px;
+  }
+  .bili-login-body {
+    gap: 8px;
+  }
+  .bili-login-body .button {
+    margin: 8px 0;
+  }
+}
+
+.bili-connected {
+  margin-top: 24px;
+}
+.bili-connected:empty {
+  margin: 0;
+}
+.bili-feed:only-child {
+  grid-column: 1/-1;
+}
+.bili-feed h2 {
+  margin: 0;
+}
+.bili-settings,
+.bili-feed {
+  gap: 16px;
+}
+.bili-settings .bili-sources:first-of-type label {
+  display: inline-flex;
+  margin: 8px 16px 0 0;
+}
+.bili-settings > div > label {
+  margin-top: 0;
+}
+.bili-settings > div > p + p {
+  margin-top: 0;
+}
+.bili-sources:last-child legend {
+  width: 100%;
+  border-top: var(--rule);
+  padding-top: 16px;
+}
+.bili-settings .folder-list:empty {
+  display: none;
+}
+.bili-inbox .keyword-settings {
+  padding: 16px 24px;
+}
+.keyword-settings header,
+.choice-actions,
+.source-batch,
+.bili-sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.keyword-settings header > div,
+.source-batch small {
+  flex: 1 1 200px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.keyword-settings header small {
+  display: inline-block;
+  padding-left: 16px;
+  font-weight: 700;
+}
+.keyword-settings .subscription {
+  margin-top: 16px;
+  border-top: var(--rule);
+  padding: 24px 0 16px;
+}
+.bili-settings .bili-sync p {
+  margin-top: 0;
+  flex-basis: 100%;
+}
+.bili-settings .bili-sync small {
+  font-size: 12px;
+}
+.bili-connected .bili-feed-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.bili-feed-filter :is(select, input) {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  font-size: 14px;
+  height: 48px;
+  padding: 8px;
+}
+.bili-settings .folder-list {
+  padding-left: 24px;
+  max-height: 216px;
+  overflow: auto;
+}
+.bili-settings .folder-list label,
+.choice-actions label,
+.choice-actions button {
+  margin: 0;
+  font-size: 14px;
+}
+.bili-settings .folder-list label {
+  padding: 4px 0;
+}
+.choice-actions button {
+  margin-left: auto;
+}
+.source-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.bili-items p {
+  margin-left: 24px;
+}
+.bili-items .flat-label {
+  margin: 8px 0 0 24px;
+}
+.source-batch {
+  border-top: var(--rule);
+  padding-top: 16px;
+}
+.bili-feed > .bili-hint {
+  margin-top: 0;
+}
+@media (max-width: 1150px) {
+  .bili-connected,
+  .bili-settings,
+  .bili-feed {
+    gap: 16px;
+  }
+  .bili-connected .card,
+  .bili-inbox .keyword-settings {
+    padding: 16px;
+  }
+  .bili-connected .bili-feed-filter {
+    gap: 8px;
+  }
+  .source-batch small {
+    flex-basis: 100%;
+  }
+  .bili-items time {
+    display: block;
+    margin-left: 0;
+  }
+  .choice-actions button {
+    margin-left: 0;
+  }
+}
+@media (max-width: 720px) {
+  .bili-connected .bili-feed-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .keyword-settings header small {
+    display: block;
+    padding-left: 0;
+  }
+  .bili-inbox .bili-login,
+  .bili-connected {
+    margin-top: 16px;
+  }
+}

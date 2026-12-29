@@ -1,0 +1,130 @@
+.ai-panel.card {
+  min-width: 0;
+  padding: 0;
+  margin-top: 16px;
+}
+.ai-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 16px 32px;
+  font-weight: 700;
+}
+.ai-toggle svg:last-child {
+  margin-left: auto;
+}
+.ai-toggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.ai-toggle:enabled:hover {
+  background: #000;
+  color: #fff;
+}
+.ai-body {
+  padding: 32px;
+  border-top: 2px solid;
+}
+.ai-body fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ai-settings-summary,
+.ai-submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.ai-settings-summary {
+  margin-bottom: 24px;
+}
+.ai-settings-summary p,
+.ai-submit p {
+  flex: 1 1 256px;
+}
+.ai-settings-summary small,
+.ai-candidate small {
+  display: block;
+  font-size: 14px;
+}
+.ai-body label {
+  display: grid;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.ai-body :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+.ai-source {
+  margin-block: 24px;
+}
+.ai-source summary {
+  width: fit-content;
+  font-weight: 700;
+}
+.ai-source pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 192px;
+  overflow-y: auto;
+  font: inherit;
+  font-size: 14px;
+  margin-bottom: 0;
+}
+.ai-source strong {
+  display: block;
+  margin-top: 16px;
+}
+.ai-submit p,
+.ai-review > p {
+  font-size: 14px;
+}
+.ai-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  border-top: 2px solid;
+  padding-top: 32px;
+  margin-top: 32px;
+}
+.ai-review > .button {
+  justify-self: start;
+  white-space: normal;
+}
+.ai-candidate {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+}
+.ai-candidate > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.ai-candidate input[type="checkbox"] {
+  align-self: start;
+  margin-top: 0;
+}
+.ai-candidate blockquote {
+  margin: 0;
+  padding-left: 16px;
+  border-left: 2px solid;
+  font-size: 14px;
+}
+.ai-body > [role] {
+  margin-top: 16px;
+}
+@media (max-width: 800px) {
+  .ai-toggle,
+  .ai-body {
+    padding: 16px;
+  }
+}

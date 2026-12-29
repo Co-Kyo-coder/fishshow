@@ -1,0 +1,267 @@
+.portfolio-resume,
+.portfolio-resume span,
+.portfolio-tools,
+.portfolio-queue header,
+.project-card-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.portfolio-resume {
+  max-width: 100%;
+  padding: 4px 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.portfolio-resume strong {
+  max-width: min(38vw, 400px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portfolio-resume span {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+.start-card {
+  display: grid;
+  justify-items: start;
+  gap: 32px;
+  padding: var(--card-padding);
+  background: var(--color-black);
+  color: var(--color-white);
+}
+.start-card h2 {
+  color: inherit;
+  margin-bottom: 8px;
+}
+.start-card p {
+  max-width: 40ch;
+}
+.start-card .button.light {
+  border-color: var(--color-white);
+}
+
+.portfolio-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: var(--rule);
+  margin-bottom: var(--section-gap);
+}
+.metric {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  text-align: left;
+  gap: 16px;
+  padding: var(--card-padding);
+}
+.metric + .metric {
+  border-left: var(--rule);
+}
+.metric small {
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.metric strong {
+  grid-column: 1 / -1;
+  color: inherit;
+  font-size: var(--text-display);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.metric.selected,
+.metric:not(.selected):hover {
+  background: var(--color-black);
+  color: var(--color-white);
+}
+.metric.selected:not(:hover):not(:active) strong {
+  color: var(--color-mint);
+}
+.metric.selected:hover {
+  background: var(--color-white);
+  color: var(--color-black);
+}
+.metric.selected:hover small {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.portfolio-tools {
+  gap: 16px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.portfolio-tools .search-box {
+  min-width: 0;
+  min-height: 48px;
+  flex: 1 1 280px;
+}
+.portfolio-tools .search-box input {
+  width: 240px;
+  min-width: 0;
+  flex: 1;
+}
+.portfolio-tools select {
+  cursor: pointer;
+}
+
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(288px, 100%), 1fr));
+  gap: 16px;
+}
+.portfolio-entry {
+  position: relative;
+  min-width: 0;
+}
+.project-card {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  text-align: left;
+}
+.project-card h3 {
+  margin-top: 16px;
+  font-size: var(--text-heading);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.project-location {
+  font-size: var(--text-label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-brief {
+  margin: 8px 0;
+  font-size: 14px;
+}
+.project-card-bottom {
+  margin-top: auto;
+  border-top: 2px solid;
+  padding-top: 16px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.portfolio-entry .portfolio-pin {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  width: 40px;
+  height: 40px;
+}
+.project-card:hover:not(:disabled) + .portfolio-pin:not([aria-pressed="true"]) {
+  color: var(--color-white);
+  background: var(--color-black);
+}
+.portfolio-pin[aria-pressed="true"]:not(:hover) {
+  color: var(--color-black);
+  background: var(--color-yellow);
+}
+
+.portfolio-queue header {
+  gap: 16px;
+  padding-block: 16px;
+  border-block: 2px solid;
+}
+.portfolio-queue p {
+  margin-top: 24px;
+  font-size: 14px;
+}
+.portfolio-queue ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.portfolio-queue li {
+  border-bottom: 2px solid;
+}
+.portfolio-queue li button {
+  width: 100%;
+  padding: 16px 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.portfolio-queue li small {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--text-label);
+}
+.portfolio-queue > .text-link {
+  margin-top: 16px;
+}
+
+@media (max-width: 1150px) {
+  .metric {
+    padding: 24px;
+  }
+  .metric strong {
+    font-size: var(--text-heading-lg);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+  .portfolio-metrics {
+    margin-bottom: 64px;
+  }
+}
+@media (max-width: 940px) {
+  .portfolio-layout.plan-matches .portfolio-queue {
+    grid-row: 1;
+  }
+  .metric {
+    padding: 16px;
+    gap: 8px;
+  }
+  .portfolio-metrics {
+    margin-bottom: 48px;
+  }
+}
+@media (max-width: 720px) {
+  .metric svg {
+    display: none;
+  }
+  .metric small {
+    grid-column: 1 / -1;
+    letter-spacing: normal;
+  }
+  .metric {
+    padding: 16px 8px;
+  }
+  .portfolio-entry .portfolio-pin {
+    top: 16px;
+    right: 16px;
+  }
+}
+@media (max-width: 550px) {
+  .portfolio .section-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .portfolio .section-toolbar h2 {
+    font-size: var(--text-body-lg);
+  }
+  .portfolio-tools {
+    display: contents;
+  }
+  .portfolio-tools select {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .portfolio-tools .search-box {
+    grid-column: 1 / -1;
+  }
+}

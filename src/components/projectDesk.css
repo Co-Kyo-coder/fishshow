@@ -1,0 +1,90 @@
+.modal:has(.project-lookup) {
+  width: min(760px, 100% - 32px);
+}
+.project-lookup form,
+.board-row,
+.record-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.project-lookup form {
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.project-lookup form input {
+  flex: 1 1 248px;
+  min-width: 0;
+}
+.project-lookup small,
+.board-row small {
+  display: block;
+  font-size: var(--text-label);
+}
+.project-lookup .plan-filters,
+.project-board .plan-filters {
+  margin: 16px 0;
+}
+.project-lookup > small {
+  margin-bottom: 16px;
+}
+.record-row,
+.board-row {
+  border-top: var(--rule);
+}
+.record-row,
+.board-row > button:first-child {
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 16px 8px;
+}
+.record-row {
+  width: 100%;
+}
+.record-row > span,
+.board-row > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.record-row strong,
+.board-row strong {
+  color: inherit;
+}
+.record-row > span > span,
+.board-row small,
+.record-row small {
+  display: block;
+  margin-top: 8px;
+}
+.project-board .search-box,
+.project-board .search-box input {
+  width: 100%;
+}
+.board-row p {
+  font-size: 14px;
+  margin-top: 8px;
+}
+.board-row select {
+  font-size: 14px;
+  font-weight: 700;
+}
+.module-panel > .text-link {
+  margin-top: 16px;
+}
+@media (max-width: 580px) {
+  .project-lookup form input {
+    flex-basis: 100%;
+  }
+  .board-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 8px;
+    padding-bottom: 16px;
+  }
+  .board-row > button:first-child {
+    grid-column: 1 / -1;
+  }
+  .board-row > .icon-button {
+    grid-column: 2;
+  }
+}

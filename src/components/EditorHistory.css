@@ -1,0 +1,50 @@
+.editor-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.history-toolbar,
+.editor-history h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.editor-history h2 {
+  margin-right: auto;
+}
+.editor-history select {
+  min-width: 0;
+  flex: 1 1 272px;
+  font-size: 14px;
+}
+.history-hint {
+  font-size: 14px;
+}
+.history-content {
+  margin: 0;
+  padding: 16px;
+  max-height: min(36vh, 360px);
+  overflow: auto;
+  border: 2px solid;
+  font: inherit;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.history-content span {
+  display: block;
+  padding-left: 16px;
+  border-left: 4px solid var(--color-white);
+}
+.history-content [data-mark="+"] {
+  border-color: var(--color-mint);
+  font-weight: 700;
+}
+.history-content [data-mark="−"] {
+  border-color: var(--color-ochre);
+  color: var(--color-ochre);
+  text-decoration: line-through;
+}
