@@ -98,7 +98,12 @@ it("transcribes a local file for the exact BV part and switches back without ano
     localPath: "C:/clip.mp4",
     rightsConfirmed: true,
   });
-  expect(current()).toEqual({ ...video, short: undefined, revision: 3 });
+  expect(current()).toEqual({
+    ...video,
+    collected: true,
+    short: undefined,
+    revision: 3,
+  });
   expect(data).toMatchObject({
     source: "本地转录",
     transcript: speech,

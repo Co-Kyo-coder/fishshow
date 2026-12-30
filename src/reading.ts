@@ -16,6 +16,7 @@ export type SavedReading = {
   id: string;
   item: ReadingItem;
   origin: "local" | "bili" | "fishing";
+  created?: number;
   updated: number;
   revision: number;
   edited: boolean;
@@ -297,6 +298,9 @@ async function readShelf<T>(
 
 export const listReadings = () =>
   readShelf<SavedReading[]>("readings", (store) => store.getAll());
+// Imported notes may have original subtitles without a video material record.
+export const listTranscriptIds = () =>
+  readShelf("transcripts", (store) => store.getAllKeys());
 export const readTranscript = (id: string) =>
   readShelf<string | undefined>("transcripts", (store) => store.get(id));
 
@@ -349,6 +353,7 @@ export async function saveReading(
               transcripts.add(options.transcript, item.id);
               result = {
                 ...previous,
+                created: previous.created ?? previous.updated,
                 updated: Date.now(),
                 revision: previous.revision + 1,
               };
@@ -357,11 +362,13 @@ export async function saveReading(
           }
           return;
         }
+        const now = Date.now();
         result = {
           id: item.id,
           item,
           origin,
-          updated: Date.now(),
+          created: previous?.created ?? previous?.updated ?? now,
+          updated: now,
           revision: (previous?.revision ?? 0) + 1,
           edited:
             options.expectedRevision !== undefined || !!options.createOnly,
@@ -487,6 +494,10 @@ export function parseBackup(text: string): ShelfBackup {
     if (
       id !== row.id ||
       !["local", "fishing", "bili"].includes(String(origin)) ||
+      (header.created !== undefined &&
+        (!Number.isSafeInteger(header.created) ||
+          Number(header.created) < 0 ||
+          Number(header.created) > 8.64e15)) ||
       !Number.isSafeInteger(header.updated) ||
       Number(header.updated) < 0 ||
       Number(header.updated) > 8.64e15 ||
@@ -516,6 +527,9 @@ export function parseBackup(text: string): ShelfBackup {
       id,
       item,
       origin: origin as SavedReading["origin"],
+      ...(header.created !== undefined
+        ? { created: Number(header.created) }
+        : {}),
       updated: Number(header.updated),
       revision: Number(header.revision),
       edited: header.edited,

@@ -3,6 +3,7 @@ export interface Preferences {
   hours: number;
   limit: number;
   minViews: number;
+  titleFilter?: string;
   daily: boolean;
   hour: number;
   autoCount: number;
@@ -31,6 +32,8 @@ export type Video = Hit & {
   saved?: boolean;
   revision?: number;
   hasData?: boolean;
+  // A stored material record can contain just a link or failure warnings.
+  collected?: boolean;
 };
 export type Digest = {
   short: string;
@@ -65,6 +68,7 @@ export type Library = {
   prefs: Preferences;
   videos: Video[];
   latest: string[];
+  titleReview?: { checked: number; kept: number };
   refreshed: number;
   scheduled: string;
   failures: string[];
@@ -93,6 +97,14 @@ export const emptyMaterials = (): Materials => ({
   frames: [],
   warnings: [],
 });
+export function hasVideoSources(materials: Materials) {
+  return !!(
+    materials.transcript.trim() ||
+    materials.description.trim() ||
+    materials.comments.length ||
+    materials.frames.length
+  );
+}
 export function parseKeywords(input: string) {
   const unique = new Map<string, string>();
   for (const word of input.split(/[,，、;；\r\n]+/)) {
@@ -169,18 +181,43 @@ export function videoTarget(video: Pick<Video, "id" | "url" | "bvid">) {
   return target;
 }
 
-export function ranking(
+// Discovery returns whole videos. A saved part or a standalone note about
+// any part should exclude that BV without changing the library's part keys.
+export function libraryBvids(
+  videos: readonly Video[],
+  noteUrls: string[] = [],
+) {
+  const known = new Set<string>();
+  function addLink(source?: string) {
+    if (!source) return;
+    try {
+      known.add(locator(source).bvid);
+    } catch {
+      // Local and non-Bilibili references have no searchable BV.
+    }
+  }
+  for (const video of videos) {
+    if (video.bvid) known.add(video.bvid);
+    else addLink(video.url || video.id.split("?")[0]);
+    if (video.reference !== video.url) addLink(video.reference);
+  }
+  noteUrls.forEach(addLink);
+  return known;
+}
+
+export function rankCandidates(
   db: Library,
   groups: { keyword: string; hits: Hit[] }[],
   now: number,
+  excluded: ReadonlySet<string> = libraryBvids(db.videos),
 ) {
-  const previous = new Map(db.videos.map((v) => [v.id, v]));
   const found = new Map<string, Video>();
   const { hours, minViews, limit } = db.prefs;
   for (const { keyword, hits } of groups) {
     const sorted = hits
       .filter(
         (h) =>
+          !excluded.has(h.bvid) &&
           h.views >= minViews &&
           h.publishedAt <= now / 1000 &&
           h.publishedAt >= now / 1000 - hours * 3600,
@@ -197,7 +234,6 @@ export function ranking(
         old.views = Math.max(hit.views, old.views);
       } else
         found.set(hit.bvid, {
-          ...previous.get(hit.bvid),
           ...hit,
           ...locator(hit.bvid),
           keywords: [keyword],
@@ -205,9 +241,13 @@ export function ranking(
         });
     }
   }
-  const top = [...found.values()].sort(
+  return [...found.values()].sort(
     (a, b) => b.views - a.views || b.publishedAt - a.publishedAt,
   );
+}
+
+export function applyRanking(db: Library, top: Video[], now: number) {
+  const found = new Set(top.map((v) => v.id));
   const history = db.videos.filter(
     (v) =>
       !found.has(v.id) &&
@@ -215,10 +255,17 @@ export function ranking(
   );
   return {
     videos: [...top, ...history],
-    latest: top.map((v) => v.id),
+    latest: [...found],
     refreshed: now,
   };
 }
+
+export function titleReviewLabel(review: Library["titleReview"]) {
+  if (!review) return "AI 标题筛选已开启";
+  if (!review.checked) return "本次没有待筛选的标题";
+  return `AI 筛选保留 ${review.kept} 条，略过 ${review.checked - review.kept} 条`;
+}
+
 export function clockTime(seconds: number) {
   const s = Math.floor(seconds);
   return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]

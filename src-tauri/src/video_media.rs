@@ -2,6 +2,7 @@
 //! the existing HTTPS transport only; ffmpeg and Whisper receive local files.
 mod embedded;
 pub(crate) mod export;
+pub(crate) mod install;
 mod preview;
 mod segments;
 mod tracks;
@@ -76,6 +77,10 @@ impl Media {
 pub(crate) struct MediaStatus {
     default_model: Option<&'static str>,
     models: Vec<&'static str>,
+    encoder: bool,
+    probe: bool,
+    whisper_cli: bool,
+    ffmpeg_override: bool,
     ffmpeg: bool,
     whisper: bool,
 }
@@ -106,18 +111,26 @@ fn binary(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_absolute() && p.is_file())
 }
 
-fn ffmpeg() -> Option<Ffmpeg> {
+fn ffmpeg_files() -> (Option<PathBuf>, Option<PathBuf>) {
     if let Some(dir) = env::var_os("FISHSHOW_FFMPEG_DIR").map(PathBuf::from) {
         if !dir.is_absolute() {
-            return None;
+            return (None, None);
         }
         let encoder = dir.join(format!("ffmpeg{}", env::consts::EXE_SUFFIX));
         let probe = dir.join(format!("ffprobe{}", env::consts::EXE_SUFFIX));
-        return (encoder.is_file() && probe.is_file()).then_some(Ffmpeg { encoder, probe });
+        return (
+            encoder.is_file().then_some(encoder),
+            probe.is_file().then_some(probe),
+        );
     }
+    (binary("ffmpeg"), binary("ffprobe"))
+}
+
+fn ffmpeg() -> Option<Ffmpeg> {
+    let (encoder, probe) = ffmpeg_files();
     Some(Ffmpeg {
-        encoder: binary("ffmpeg")?,
-        probe: binary("ffprobe")?,
+        encoder: encoder?,
+        probe: probe?,
     })
 }
 
@@ -169,9 +182,15 @@ pub(crate) fn video_media_status() -> MediaStatus {
         .into_iter()
         .filter(|id| model_path(id).is_some())
         .collect();
+    let (encoder, probe) = ffmpeg_files();
+    let whisper_cli = binary("whisper-cli").is_some();
     MediaStatus {
-        ffmpeg: ffmpeg().is_some(),
-        whisper: !models.is_empty() && binary("whisper-cli").is_some(),
+        encoder: encoder.is_some(),
+        probe: probe.is_some(),
+        whisper_cli,
+        ffmpeg_override: env::var_os("FISHSHOW_FFMPEG_DIR").is_some(),
+        ffmpeg: encoder.is_some() && probe.is_some(),
+        whisper: !models.is_empty() && whisper_cli,
         default_model: models.first().copied(),
         models,
     }

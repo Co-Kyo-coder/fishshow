@@ -299,22 +299,10 @@ fn attach_originals(digest: &mut Digest, sources: &[Source], spans: &[Span]) {
 }
 
 fn parse_answer(bytes: &[u8]) -> Result<Answer, String> {
-    let reply: Value = serde_json::from_slice(bytes).map_err(|_| "模型接口未返回有效响应")?;
-    let choice = &reply["choices"][0];
-    match choice["finish_reason"].as_str() {
-        Some("length") => return Err("模型输出被截断，请使用上下文更长的模型或减少输入。".into()),
-        Some("stop") | None => {}
-        _ => return Err("模型未完成摘要，请核对输入和模型设置。".into()),
-    }
-    let mut raw = choice["message"]["content"].as_str().unwrap_or("").trim();
-    if raw.starts_with("```") {
-        raw = raw
-            .split_once('\n')
-            .and_then(|(_, body)| body.strip_suffix("```"))
-            .ok_or("模型返回了不完整的 JSON")?;
-    }
-    let answer: Answer = serde_json::from_str(raw)
-        .map_err(|_| "模型未返回含 short、long 的有效 JSON，请检查模型或重试。")?;
+    let answer: Answer = video_ai::parse_json_reply(
+        bytes,
+        "模型未返回含 short、long 的有效 JSON，请检查模型或重试。",
+    )?;
     if answer.short.trim().is_empty()
         || answer.long.trim().is_empty()
         || answer.short.chars().count() > 500
@@ -467,20 +455,7 @@ pub(crate) async fn summarize_video(
             &description,
             &comments,
             &model,
-            |system, input| {
-                let mut body = json!({
-                    "model": model, "stream":false, "max_tokens":4096,
-                    "messages":[
-                        {"role":"system","content":system},
-                        {"role":"user","content":input.to_string()}
-                    ]
-                });
-                if url.host_str() == Some("api.deepseek.com") {
-                    body["response_format"] = json!({"type":"json_object"});
-                    body["thinking"] = json!({"type":"disabled"});
-                }
-                video_ai::request_model(&url, &key, &body)
-            },
+            |system, input| video_ai::request_json(&url, &model, &key, system, input, 4096),
         )
     })
     .await

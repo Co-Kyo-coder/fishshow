@@ -244,7 +244,7 @@ test("知识库设置的订阅与 @ 消息按 BV 合并，榜单筛选与每日�
   }, chosen);
   await openSources(page);
   await button(page, "关键词订阅").click();
-  await page.getByLabel("订阅关键词").fill("瓦片");
+  await page.getByRole("textbox", { name: "订阅关键词" }).fill("瓦片");
   await checkbox(page, "每天自动更新榜单").uncheck();
   await button(page, "保存并搜索").click();
   const row = page
@@ -320,6 +320,7 @@ test("切换到项目管理后继续整批读取，返回能看到进度和对�
     transcript: "00:06 调整调色板的背景色。",
   };
   await page.evaluate((result) => (window as any).__test.finish(result), next);
+  await button(page, "全部视频").click();
   const list = page.locator(".daily-index > button");
   await expect(list).toHaveCount(2);
   for (const result of [subtitle, next]) {
@@ -411,6 +412,7 @@ test("读取所选时拒绝其他 BV 的字幕，不写入错误笔记", async (
   await expect(page.getByRole("alert")).toContainText("分 P 不一致");
   await expect(button(page, "打开笔记")).toHaveCount(0);
   await button(page, "返回知识库").click();
+  await button(page, "全部视频").click();
   await expect(page.locator(".daily-index > button")).toHaveCount(0);
 });
 
@@ -438,6 +440,7 @@ test("字幕返回前停止读取，不写入当前条，也不读取后续条",
   await expectSingleLocalRead(page);
   await button(page, "返回知识库").click();
   await expect(heading(page, "视频知识库")).toBeVisible();
+  await button(page, "全部视频").click();
   await expect(page.getByText(chosen.title)).toHaveCount(0);
 });
 
@@ -461,7 +464,7 @@ test("未登录可跨入口选择关键词结果并匿名读取，停用订阅�
   }, chosen);
   await button(page, "视频来源").click();
   await button(page, "关键词订阅").click();
-  await page.getByLabel("订阅关键词").fill("瓦片");
+  await page.getByRole("textbox", { name: "订阅关键词" }).fill("瓦片");
   await checkbox(page, "每天自动更新榜单").uncheck();
   await button(page, "保存并搜索").click();
   await video(page, chosen.title).check();
@@ -488,6 +491,7 @@ test("未登录可跨入口选择关键词结果并匿名读取，停用订阅�
   await button(page, "确定").click();
   await expect(video(page, chosen.title)).toHaveCount(0);
   await button(page, "返回知识库").click();
+  await button(page, "全部视频").click();
   await button(page, "有笔记").click();
   await expect(page.locator(".daily-index>button")).toHaveCount(1);
   await expect(page.locator(".daily-detail > header h2")).toHaveText(

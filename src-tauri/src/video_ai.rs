@@ -254,18 +254,14 @@ fn analyze(
     }
     let key = api_key.trim();
     validate_key(key)?;
-    let mut body = json!({
-        "model": model, "stream": false, "max_tokens": 2400,
-        "messages": [
-            {"role": "system", "content": INSTRUCTIONS},
-            {"role": "user", "content": json!({"视频标题": title, "字幕": transcript}).to_string()}
-        ]
-    });
-    if url.host_str() == Some("api.deepseek.com") {
-        body["thinking"] = json!({"type":"disabled"});
-        body["response_format"] = json!({"type":"json_object"});
-    }
-    let raw = request_model(&url, key, &body)?;
+    let raw = request_json(
+        &url,
+        model,
+        key,
+        INSTRUCTIONS,
+        json!({"视频标题": title, "字幕": transcript}),
+        2400,
+    )?;
     let reply: Value =
         serde_json::from_slice(&raw).map_err(|_| "接口返回的内容不符合 Chat Completions 格式")?;
     let content = reply
@@ -275,7 +271,50 @@ fn analyze(
     verify_answer(content, &transcript)
 }
 
-pub(crate) fn request_model(url: &Url, key: &str, body: &Value) -> Result<Vec<u8>, String> {
+pub(crate) fn parse_json_reply<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    format_error: &str,
+) -> Result<T, String> {
+    let reply: Value = serde_json::from_slice(bytes).map_err(|_| "模型接口未返回有效响应")?;
+    let choice = &reply["choices"][0];
+    match choice["finish_reason"].as_str() {
+        Some("length") => return Err("模型输出被截断，请使用上下文更长的模型或减少输入。".into()),
+        Some("stop") | None => {}
+        _ => return Err("模型未完成回复，请核对输入和模型设置。".into()),
+    }
+    let mut raw = choice["message"]["content"].as_str().unwrap_or("").trim();
+    if raw.starts_with("```") {
+        raw = raw
+            .split_once('\n')
+            .and_then(|(_, body)| body.strip_suffix("```"))
+            .ok_or("模型返回了不完整的 JSON")?;
+    }
+    serde_json::from_str(raw).map_err(|_| format_error.to_owned())
+}
+
+pub(crate) fn request_json(
+    url: &Url,
+    model: &str,
+    key: &str,
+    system: &str,
+    input: Value,
+    max_tokens: u32,
+) -> Result<Vec<u8>, String> {
+    let mut body = json!({
+        "model": model, "stream": false, "max_tokens": max_tokens,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": input.to_string()}
+        ]
+    });
+    if url.host_str() == Some("api.deepseek.com") {
+        body["thinking"] = json!({"type":"disabled"});
+        body["response_format"] = json!({"type":"json_object"});
+    }
+    request_model(url, key, &body)
+}
+
+fn request_model(url: &Url, key: &str, body: &Value) -> Result<Vec<u8>, String> {
     let mut config = format!(
         "url = {}\nheader = \"Content-Type: application/json\"\n",
         quote(url.as_str())

@@ -223,6 +223,7 @@ test("自动读取只处理已开启的来源，重复刷新保留同一份笔�
     )
     .toBeGreaterThan(syncs);
   await page.getByRole("button", { name: "返回知识库" }).click();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await page.getByRole("button", { name: "有笔记", exact: true }).click();
   await expect(page.locator(".daily-index>button")).toHaveCount(1);
   await expect(

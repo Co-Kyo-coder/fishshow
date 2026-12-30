@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowUpRight,
+  ChevronRight,
   Cpu,
   CirclePlay,
   Clock3,
@@ -9,9 +10,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { desktop } from "../api";
+import { titleReviewLabel } from "../daily/domain";
 import { refreshNow, snapshot, subscribe } from "../daily/engine";
 import type { AISettings } from "./SubtitleAISettings";
 import { Subscriptions } from "./DailyForms";
+import { Modal } from "./common";
+import { checkMediaTools, MediaToolsPanel, useMediaTools } from "./MediaTools";
 import { WebLink } from "./WebLink";
 
 export function DailyModule({
@@ -33,19 +37,13 @@ export function DailyModule({
 }) {
   const { db, progress, ready } = useSyncExternalStore(subscribe, snapshot);
   const { prefs, refreshed } = db;
-  const [media, setMedia] = useState<{ ffmpeg: boolean; whisper: boolean }>();
+  const tools = useMediaTools();
+  const [showTools, setShowTools] = useState(false);
   const [account, setAccount] = useState(false);
   useEffect(() => {
     let live = true;
     function sync() {
       if (!desktop) return;
-      invoke<{ ffmpeg: boolean; whisper: boolean }>("video_media_status")
-        .then((status) => {
-          if (live) setMedia(status);
-        })
-        .catch(() => {
-          if (live) setMedia(undefined);
-        });
       invoke<{ loggedIn: boolean }>("bili_account_status")
         .then((status) => {
           if (live) setAccount(status.loggedIn);
@@ -68,34 +66,52 @@ export function DailyModule({
 
   const first = !prefs.keywords.length;
   const status = (
-    <div className="daily-status">
-      <button onClick={inbox}>
-        <Inbox size={18} />
-        {account ? "B 站已登录" : "B 站扫码登录"}
-        <ArrowUpRight size={16} />
-      </button>
-      <button onClick={configure}>
-        <Cpu size={18} />
-        {ai?.configured ? ai.model : "未配置模型"}
-        <ArrowUpRight size={16} />
-      </button>
-      <button onClick={configure}>
-        <CirclePlay size={18} />
-        {media?.ffmpeg && media.whisper ? "本地转录已就绪" : "检查转录工具"}
-        <ArrowUpRight size={16} />
-      </button>
-      {!first && (
-        <span>
-          <Clock3 size={14} />
-          {prefs.daily
-            ? "每天 " + String(prefs.hour).padStart(2, "0") + ":00 更新"
-            : "手动刷新"}
-          {prefs.daily && prefs.autoCount > 0
-            ? " · 自动总结 " + prefs.autoCount + " 条"
-            : ""}
-        </span>
+    <>
+      <div className="daily-status">
+        <button onClick={inbox}>
+          <Inbox size={18} />
+          {account ? "B 站已登录" : "B 站扫码登录"}
+          <ArrowUpRight size={16} />
+        </button>
+        <button onClick={configure}>
+          <Cpu size={18} />
+          {ai?.configured ? ai.model : "未配置模型"}
+          <ArrowUpRight size={16} />
+        </button>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => {
+            void checkMediaTools();
+            setShowTools(true);
+          }}
+        >
+          <CirclePlay size={18} />
+          {tools.installing
+            ? "正在补全转录组件"
+            : tools.media?.ffmpeg && tools.media.whisper
+              ? "本地转录已就绪"
+              : "检查转录工具"}
+          <ChevronRight size={16} />
+        </button>
+        {!first && (
+          <span>
+            <Clock3 size={14} />
+            {prefs.daily
+              ? "每天 " + String(prefs.hour).padStart(2, "0") + ":00 更新"
+              : "手动刷新"}
+            {prefs.daily && prefs.autoCount > 0
+              ? " · 自动总结 " + prefs.autoCount + " 条"
+              : ""}
+          </span>
+        )}
+      </div>
+      {showTools && (
+        <Modal title="本地语音转录" close={() => setShowTools(false)}>
+          <MediaToolsPanel tools={tools} />
+        </Modal>
       )}
-    </div>
+    </>
   );
 
   if (first)
@@ -121,6 +137,7 @@ export function DailyModule({
             })}
           </strong>
           <span>近 {prefs.hours} 小时发布 · 按累计播放量排序</span>
+          {prefs.titleFilter && <span>{titleReviewLabel(db.titleReview)}</span>}
         </div>
         <button
           className="button small"

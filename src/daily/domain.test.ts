@@ -3,10 +3,12 @@ import {
   blank,
   emptyMaterials,
   isDue,
+  libraryBvids,
   localDay,
   locator,
   parseKeywords,
-  ranking,
+  rankCandidates,
+  applyRanking,
   type Hit,
 } from "./domain";
 import { reportHtml } from "./export";
@@ -30,7 +32,7 @@ it("关键词去重时保留短语，单个视频可命中多词", () => {
     cover: "",
   };
   const high = { ...video, bvid: "BV1xx411c7mE", views: 10100 };
-  const results = ranking(
+  const candidates = rankCandidates(
     { ...blank, prefs: { ...blank.prefs, minViews: 5000 } },
     [
       {
@@ -46,13 +48,50 @@ it("关键词去重时保留短语，单个视频可命中多词", () => {
     ],
     now,
   );
+  const results = applyRanking(blank, candidates, now);
   expect(results.latest).toEqual([high.bvid, video.bvid]);
   expect(results.videos[1].keywords).toEqual(["a", "b"]);
   results.videos[1].hasData = true;
-  const later = ranking({ ...blank, ...results }, [], now + 15 * 86400000);
+  const later = applyRanking({ ...blank, ...results }, [], now + 15 * 86400000);
   expect(later.latest).toEqual([]);
   expect(later.videos.map((v) => v.id)).toEqual([video.bvid]);
 });
+it("每个关键词先排除已有分 P、历史视频和笔记，再计入新视频上限", () => {
+  const now = 1700000000000;
+  const hit = (suffix: string, views: number): Hit => ({
+    bvid: "BV1xx411c7m" + suffix,
+    title: suffix,
+    author: "",
+    views,
+    publishedAt: now / 1000 - 10,
+    duration: "",
+    cover: "",
+  });
+  const history = ["A", "B"].map((suffix) => ({
+    ...hit(suffix, 20),
+    ...locator(
+      "https://www.bilibili.com/video/BV1xx411c7m" +
+        suffix +
+        (suffix === "B" ? "?p=2" : ""),
+    ),
+    seen: now - 1000,
+    keywords: ["旧"],
+  }));
+  const db = { ...blank, videos: history, prefs: { ...blank.prefs, limit: 1 } };
+  const known = libraryBvids(history, [
+    "https://m.bilibili.com/video/BV1xx411c7mC/?p=3",
+    "https://example.org/video/BV1xx411c7mD",
+    "",
+  ]);
+  const hits = ["A", "B", "C", "D", "E"].map((s, i) => hit(s, 100 - i));
+  const groups = ["AI", "教程"].map((keyword) => ({ keyword, hits }));
+  const top = rankCandidates(db, groups, now, known);
+  expect(top.map((v) => v.bvid)).toEqual([hits[3].bvid]);
+  expect(top[0].keywords).toEqual(["AI", "教程"]);
+  expect(applyRanking(db, top, now).videos.slice(1)).toEqual(history);
+  expect(rankCandidates(db, groups, now)[0].bvid).toBe(hits[2].bvid);
+});
+
 it("使用本地日历日决定到点补查与次日刷新", () => {
   const date = new Date(2026, 11, 31, 23, 59);
   const db = {

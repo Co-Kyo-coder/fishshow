@@ -354,6 +354,7 @@ test("离线迁移入口只汇报条数，跨批迁移的分 P 可单独打开",
       ]);
   }
   await page.goto("/");
+  await click(page, "全部视频");
   await expect(page.locator(".daily-index>button")).toHaveCount(12);
   await page
     .locator(".daily-index>button")

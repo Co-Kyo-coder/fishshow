@@ -44,7 +44,10 @@ const standalone = note("standalone", "练习记录");
 
 // The app creates the schema in a fresh Playwright context. Inspect all five
 // stores to distinguish deleting a row from merely hiding it in the list.
-function catalog(page: Page, action: "seed" | "edit" | "read" = "read") {
+function catalog(
+  page: Page,
+  action: "seed" | "edit" | "read" | "failed" = "read",
+) {
   return page.evaluate(
     async ({ name, action, index, videos, notes, material }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -81,6 +84,11 @@ function catalog(page: Page, action: "seed" | "edit" | "read" = "read") {
               entry.id,
             );
           }
+        } else if (action === "failed") {
+          tx.objectStore("materials").put(
+            { ...material, source: "", warnings: ["没有读取到素材"] },
+            videos[1].id,
+          );
         } else if (action === "edit") {
           const entry = notes[0];
           tx.objectStore("readings").put({
@@ -132,9 +140,11 @@ const confirm = (page: Page) =>
 test.beforeEach(async ({ page }) => {
   await mockDesktop(page);
   await page.goto("/");
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await expect(empty(page)).toBeVisible();
   await catalog(page, "seed");
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await expect(page.getByLabel("视频列表")).toContainText(
     standalone.item.title,
   );
@@ -142,6 +152,22 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: /^选择视频 / })).toHaveCount(
     3,
   );
+});
+
+test("筛选旧记录时核对素材和原文，只存错误提示的条目不算已采集", async ({
+  page,
+}) => {
+  const before = await catalog(page, "failed");
+  await page.getByRole("button", { name: "取消多选" }).click();
+  const status = page.getByLabel("采集状态", { exact: true });
+  await status.selectOption("pending");
+  const rows = page.locator(".daily-index>button");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(part2.title);
+  await status.selectOption("collected");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: standalone.item.title })).toHaveCount(1);
+  expect(await catalog(page)).toEqual(before);
 });
 
 test("取消不改资料，确认仅删除所选笔记及视频，保留同 BV 的另一分 P", async ({
@@ -166,6 +192,7 @@ test("取消不改资料，确认仅删除所选笔记及视频，保留同 BV �
     linked.item.title,
   );
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await expect(page.getByLabel("视频列表")).toContainText(part2.title);
   expect(await catalog(page)).toMatchObject({
     library: [{ videos: [part2.id], latest: [] }],
@@ -196,6 +223,7 @@ test("搜索改变时清空之前的勾选，全选只删除当前筛选结果",
     0,
   );
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await expect(page.getByLabel("视频列表")).toContainText(linked.item.title);
   expect(await catalog(page)).toMatchObject({
     library: [{ videos: [part1.id], latest: [part1.id] }],
@@ -213,6 +241,7 @@ test("全选删除后重载仍为空库", async ({ page }) => {
   await confirm(page);
   await expect(empty(page)).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await expect(empty(page)).toBeVisible();
   expect(await catalog(page)).toMatchObject({
     library: [{ videos: [], latest: [] }],

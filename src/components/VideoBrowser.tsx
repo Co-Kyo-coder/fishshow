@@ -10,14 +10,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, Filter, LoaderCircle, Plus, Search, X } from "lucide-react";
 import { desktop } from "../api";
 import { displayedSource, type SavedReading } from "../reading";
-import type { Video } from "../daily/domain";
+import { localDay, type Video } from "../daily/domain";
 import {
   cancelQueue,
+  dismissBatchReport,
   dismissError,
   snapshot,
   subscribe,
 } from "../daily/engine";
-import { videoRows, type VideoRow } from "../daily/videoIndex";
+import { collectionStatus, type VideoRow } from "../daily/videoIndex";
+import { useVideoRows } from "./useVideoRows";
 import { DailyDetail, type Ask } from "./DailyDetail";
 import { MaterialForm } from "./DailyForms";
 import { VideoList } from "./VideoList";
@@ -26,13 +28,51 @@ import type { AISettings } from "./SubtitleAISettings";
 import "./daily.css";
 
 const scopes = {
-  all: "全部视频",
   latest: "每日精选",
+  all: "全部视频",
   saved: "本地收藏",
-  digest: "已总结",
-  notes: "有笔记",
 };
 type Scope = keyof typeof scopes;
+const categories = {
+  all: { label: "全部", hint: "显示库里的所有视频", empty: "还没有视频" },
+  digest: {
+    label: "已总结",
+    hint: "已生成 AI 总结的视频",
+    empty: "还没有生成总结",
+  },
+  unsummarized: {
+    label: "未总结",
+    hint: "尚未生成 AI 总结的视频",
+    empty: "暂无待总结的视频",
+  },
+  notes: {
+    label: "有笔记",
+    hint: "已保存笔记的视频，包括手写笔记",
+    empty: "还没有视频笔记",
+  },
+};
+type Category = keyof typeof categories;
+const defaultFilters = {
+  collection: "all",
+  time: "seen",
+  start: "",
+  end: "",
+};
+function matchesFilters(row: VideoRow, filters: typeof defaultFilters) {
+  const { collection, time, start, end } = filters;
+  if (
+    collection !== "all" &&
+    collectionStatus(row) !== (collection === "collected")
+  )
+    return false;
+  if (!start && !end) return true;
+  const timestamp =
+    time === "published" ? row.video.publishedAt * 1000 : row.video.seen;
+  if (!timestamp) return false;
+  const day = localDay(new Date(timestamp));
+  return (!start || day >= start) && (!end || day <= end);
+}
+
 function matches({ video: v, note }: VideoRow, terms: string[]) {
   if (!terms.length) return true;
   const item = note?.item;
@@ -96,20 +136,45 @@ export function VideoBrowser({
   importActions,
   backToSources,
 }: BrowserProps) {
-  const { db, progress, active, queued, version, error, ready } =
-    useSyncExternalStore(subscribe, snapshot);
+  const {
+    db,
+    progress,
+    active,
+    queued,
+    version,
+    error,
+    ready,
+    batchReport: report,
+  } = useSyncExternalStore(subscribe, snapshot);
   const busy = !!progress;
   const [ai, setAI] = useState<AISettings>();
   const [setupError, setSetupError] = useState("");
   const [adding, setAdding] = useState(false);
-  const [scope, setScope] = useState<Scope>("all");
+  const [scope, setScope] = useState<Scope>("latest");
+  const [category, setCategory] = useState<Category>("all");
   const [selected, setSelected] = useState("");
   const [word, setWord] = useState("");
   const [search, setSearch] = useState("");
   const [withTools, setWithTools] = useState(false);
-  const list = useMemo(() => videoRows(db.videos, shelf), [db.videos, shelf]);
+  const [filters, setFilters] = useState(defaultFilters);
+  const { collection, time, start, end } = filters;
+  const { list, checking, indexError } = useVideoRows(
+    db.videos,
+    shelf,
+    collection !== "all",
+  );
+  const filtered = !!(
+    search ||
+    word ||
+    withTools ||
+    collection !== "all" ||
+    start ||
+    end
+  );
+  const invalidDates = !!(start && end && start > end);
   const firstDaily = scope === "latest" && !db.prefs.keywords.length;
-  const empty = scope === "all" && !list.length && !loading && ready;
+  const empty =
+    scope === "all" && category === "all" && !list.length && !loading && ready;
   useEffect(() => {
     let request = 0;
     function sync() {
@@ -141,15 +206,23 @@ export function VideoBrowser({
   useEffect(() => {
     if (db.prefs.keywords.length) onSubscriptionDirty(false);
   }, [db.prefs.keywords.length, onSubscriptionDirty]);
-  function reset(next: Scope, id = "") {
+  function clearFilters() {
     setWord("");
     setSearch("");
     setWithTools(false);
+    setFilters(defaultFilters);
+  }
+  function reset(next: Scope, id = "") {
+    clearFilters();
+    setCategory("all");
     setSelected(id);
     setScope(next);
   }
   async function chooseScope(next: Scope) {
-    if (next === scope) return;
+    if (next === scope) {
+      if (scope === "all") setCategory("all");
+      return;
+    }
     if (firstDaily && subscriptionDirty) {
       if (!(await ask("放弃未保存的关键词订阅修改？"))) return;
       onSubscriptionDirty(false);
@@ -169,9 +242,13 @@ export function VideoBrowser({
           (!latest.has(v.id) || (word && !v.keywords.includes(word)))
         )
           return false;
-        if (scope === "digest" && !v.short) return false;
         if (scope === "saved" && !v.saved) return false;
-        if (scope === "notes" && !note) return false;
+        if (scope === "all") {
+          if (category === "digest" && !v.short) return false;
+          if (category === "unsummarized" && v.short) return false;
+          if (category === "notes" && !note) return false;
+          if (!matchesFilters(row, filters)) return false;
+        }
         return (!withTools || !!note?.item.tools.length) && matches(row, terms);
       })
       .sort((a, b) =>
@@ -179,17 +256,25 @@ export function VideoBrowser({
           ? b.video.views - a.video.views
           : updated(b) - updated(a),
       );
-  }, [db.latest, list, scope, word, search, withTools]);
+  }, [db.latest, list, scope, category, word, search, withTools, filters]);
   const current = rows.find((row) => row.video.id === selected) ?? rows[0];
+  const activeTitle =
+    active && list.find((row) => row.video.id === active)?.video.title;
   useLayoutEffect(() => {
     if (!target) return;
     const row = list.find((entry) => isTarget(entry, target));
     if (row) reset("all", row.video.id);
   }, [target]);
   useEffect(() => {
-    if (!loading && ready && current && selected !== current.video.id)
+    if (
+      !loading &&
+      !checking &&
+      ready &&
+      current &&
+      selected !== current.video.id
+    )
       setSelected(current.video.id);
-  }, [current, loading, ready, selected]);
+  }, [current, loading, checking, ready, selected]);
   function select(video: Video, button: HTMLButtonElement) {
     setSelected(video.id);
     const pane = button.closest(".daily-columns")?.querySelector(".video-pane");
@@ -250,6 +335,71 @@ export function VideoBrowser({
           添加视频
         </button>
       </div>
+      {scope === "all" && (
+        <div className="video-filters" role="group" aria-label="筛选全部视频">
+          <div
+            className="video-categories"
+            role="group"
+            aria-label="全部视频子分类"
+          >
+            {(Object.keys(categories) as Category[]).map((key) => (
+              <button
+                key={key}
+                aria-pressed={category === key}
+                title={categories[key].hint}
+                onClick={() => setCategory(key)}
+              >
+                {categories[key].label}
+              </button>
+            ))}
+          </div>
+          <select
+            aria-label="采集状态"
+            value={collection}
+            onChange={(e) =>
+              setFilters({ ...filters, collection: e.target.value })
+            }
+          >
+            <option value="all">全部采集状态</option>
+            <option value="collected">已采集</option>
+            <option value="pending">未采集</option>
+          </select>
+          <select
+            aria-label="时间类型"
+            value={time}
+            onChange={(e) => setFilters({ ...filters, time: e.target.value })}
+          >
+            <option value="seen">入库时间</option>
+            <option value="published">发布时间</option>
+          </select>
+          <div className="video-date-range">
+            <input
+              type="date"
+              aria-label="开始日期"
+              value={start}
+              max={end || undefined}
+              onChange={(e) =>
+                setFilters({ ...filters, start: e.target.value })
+              }
+            />
+            至
+            <input
+              type="date"
+              aria-label="结束日期"
+              value={end}
+              min={start || undefined}
+              onChange={(e) => setFilters({ ...filters, end: e.target.value })}
+            />
+          </div>
+          {filtered && (
+            <button className="text-link" onClick={clearFilters}>
+              清除筛选
+            </button>
+          )}
+          {invalidDates && <span role="alert">开始日期不能晚于结束日期。</span>}
+          {indexError && <span role="alert">{indexError}</span>}
+        </div>
+      )}
       <div className="reading-toolbar shelf-toolbar">
         <div className="reading-controls">
           <label className="reading-search">
@@ -293,13 +443,46 @@ export function VideoBrowser({
         <div className="daily-working" role="status">
           <LoaderCircle size={16} className="spin-daily" />
           {progress}
-          {active
-            ? " · " + (db.videos.find((v) => v.id === active)?.title ?? "")
-            : ""}
+          {activeTitle && " · " + activeTitle}
           {queued && (
             <button className="text-link" onClick={cancelQueue}>
               停止后续任务
             </button>
+          )}
+        </div>
+      )}
+      {report && !progress && scope !== "saved" && (
+        <div className="collection-report">
+          <div role="status">
+            <strong>
+              批量{report.action}
+              {report.stopped ? "已停止" : "完成"}
+            </strong>
+            <span>
+              已{report.action} {report.saved} 条，跳过 {report.skipped}{" "}
+              条，失败 {report.failed} 条
+              {report.remaining > 0 && `，未处理 ${report.remaining} 条`}。
+              {report.stopped}
+            </span>
+            <button
+              className="icon-button"
+              aria-label={`关闭${report.action}结果`}
+              onClick={dismissBatchReport}
+            >
+              <X size={16} />
+            </button>
+          </div>
+          {report.details.length > 0 && (
+            <details>
+              <summary>
+                查看{report.action}提示（{report.details.length}）
+              </summary>
+              <ul>
+                {report.details.map((message, index) => (
+                  <li key={index}>{message}</li>
+                ))}
+              </ul>
+            </details>
           )}
         </div>
       )}
@@ -322,6 +505,8 @@ export function VideoBrowser({
             正在准备视频知识库，首次打开会迁移旧笔记和精选素材…
           </p>
         )
+      ) : checking ? (
+        !indexError && <p role="status">正在核对本地素材…</p>
       ) : firstDaily ? null : empty ? (
         <div className="reading-first">
           <h2 className="flat-label highlight">还没有视频笔记</h2>
@@ -333,7 +518,21 @@ export function VideoBrowser({
             rows={rows}
             currentId={current.video.id}
             ranked={scope === "latest"}
-            filter={visible ? JSON.stringify([scope, word, search, withTools]) : null}
+            confirmBatch={scope === "saved" ? undefined : ask}
+            ai={ai}
+            configure={configure}
+            filter={
+              visible
+                ? JSON.stringify([
+                    scope,
+                    category,
+                    word,
+                    search,
+                    withTools,
+                    filters,
+                  ])
+                : null
+            }
             busy={busy}
             select={select}
             onRemoved={onRemoved}
@@ -360,20 +559,20 @@ export function VideoBrowser({
           <div className="empty-panel card">
             <Search size={22} />
             <h3>
-              {search || word || withTools
+              {filtered
                 ? "没有符合筛选条件的视频"
                 : scope === "latest"
                   ? "暂无上榜视频"
                   : scope === "saved"
                     ? "还没有本地收藏"
-                    : scope === "digest"
-                      ? "还没有生成总结"
-                      : "还没有视频笔记"}
+                    : categories[category].empty}
             </h3>
-            {search || word || withTools ? (
-              <button className="text-link" onClick={() => reset(scope)}>
-                清除筛选
-              </button>
+            {filtered ? (
+              scope !== "all" && (
+                <button className="text-link" onClick={() => reset(scope)}>
+                  清除筛选
+                </button>
+              )
             ) : scope === "latest" ? (
               <button className="text-link" onClick={inbox}>
                 调整订阅

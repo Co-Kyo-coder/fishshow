@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AudioLines, Captions, FileAudio } from "lucide-react";
-import { modelNames, type MediaStatus, type SpeechOptions } from "../biliText";
+import { modelNames, type SpeechOptions } from "../biliText";
+import { MediaToolsPanel, useMediaTools } from "./MediaTools";
 import { readingError } from "../reading";
 import { Modal } from "./common";
 
@@ -17,28 +17,16 @@ export function TranscriptDialog({
   close: () => void;
   start: (file: string | null, options: SpeechOptions) => void;
 }) {
-  const [media, setMedia] = useState<MediaStatus>();
+  const tools = useMediaTools();
+  const { media } = tools;
   const [language, setLanguage] = useState("auto");
-  const [model, setModel] = useState("auto");
+  const [selectedModel, setModel] = useState("");
+  const model = media?.models?.includes(selectedModel)
+    ? selectedModel
+    : media?.defaultModel || "auto";
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
   const [allowed, setAllowed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    invoke<MediaStatus>("video_media_status")
-      .then((info) => {
-        if (live) {
-          setMedia(info);
-          setModel(info.defaultModel || "auto");
-        }
-      })
-      .catch((e) => {
-        if (live) setError(readingError(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
   async function choose() {
     setError("");
     try {
@@ -75,7 +63,15 @@ export function TranscriptDialog({
     }
   }
   const ready = !!media?.ffmpeg && media.whisper;
-  const ok = allowed && (remote || (!!path && !!media?.ffmpeg));
+  if (!remote && !media?.ffmpeg) {
+    return (
+      <Modal title="本地转录" close={close}>
+        <MediaToolsPanel tools={tools} />
+      </Modal>
+    );
+  }
+  const audioOnly = /\.(mp3|m4a|wav|aac|flac|ogg|opus)$/i.test(path);
+  const ok = allowed && (remote || (!!path && (ready || !audioOnly)));
   return (
     <Modal
       title={remote ? (oldText ? "重新获取字幕" : "获取字幕") : "本地转录"}
@@ -92,8 +88,10 @@ export function TranscriptDialog({
           <p>
             {oldText &&
               "将跳过本机缓存。新字幕会设为当前版本，旧字幕可在「字幕版本」中恢复。笔记保留，文字变化后需重新生成总结。"}
-            优先读取当前分 P 的 B
-            站字幕。没有可用字幕时，临时获取媒体并在本机转录音轨。不会保留音视频，也不会发送给总结模型。
+            优先读取当前分 P 的 B 站字幕。
+            {ready
+              ? "没有可用字幕时，临时获取媒体并在本机转录音轨。不会保留音视频，也不会发送给总结模型。"
+              : "缺少转录组件时仍可读取站内字幕，无字幕的视频需要先补全组件。"}
           </p>
         ) : (
           <>
@@ -111,7 +109,9 @@ export function TranscriptDialog({
               </span>
             </div>
             <p>
-              先读取文件内嵌字幕，没有文字字幕时在本机转录。
+              {ready
+                ? "先读取文件内嵌字幕，没有文字字幕时在本机转录。"
+                : "目前仅能读取视频的内嵌字幕。识别音轨需要先补全转录组件。"}
               {oldText && "保留原文和笔记，文字变化后需重新总结。"}
             </p>
           </>
@@ -146,18 +146,8 @@ export function TranscriptDialog({
               </label>
             </div>
           </>
-        ) : media ? (
-          <p className="notice info">
-            本地工具未就绪。
-            {remote
-              ? "仍可获取站内字幕。"
-              : media.ffmpeg
-                ? "仍可读取内嵌字幕。"
-                : ""}
-            请在「AI 设置」检查 FFmpeg 和 Whisper。
-          </p>
         ) : (
-          !error && <p role="status">正在检查本机工具…</p>
+          <MediaToolsPanel tools={tools} />
         )}
         {error && (
           <p role="alert" className="notice error">
@@ -180,7 +170,7 @@ export function TranscriptDialog({
           </button>
           <button type="submit" className="button primary" disabled={!ok}>
             {remote ? <Captions size={16} /> : <AudioLines size={16} />}
-            {remote ? "开始获取" : "开始转录"}
+            {remote ? "开始获取" : ready ? "开始转录" : "读取内嵌字幕"}
           </button>
         </div>
       </form>

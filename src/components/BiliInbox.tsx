@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { desktop } from "../api";
+import { titleReviewLabel } from "../daily/domain";
 import { readingError, type SavedReading } from "../reading";
 import {
   readScope,
@@ -253,7 +254,7 @@ function KeywordSettings({
   onDirty,
 }: Pick<SourcesProps, "ask" | "onDirty">) {
   const {
-    db: { prefs, failures },
+    db: { prefs, failures, titleReview },
     progress,
     queued,
     error,
@@ -304,6 +305,7 @@ function KeywordSettings({
           keywords: [],
           daily: false,
           autoCount: 0,
+          titleFilter: undefined,
           aiRevision: undefined,
         })
       )
@@ -333,6 +335,7 @@ function KeywordSettings({
                 {prefs.autoCount
                   ? " · 自动总结 " + prefs.autoCount + " 条"
                   : ""}
+                {prefs.titleFilter && " · " + titleReviewLabel(titleReview)}
               </small>
             </>
           ) : (

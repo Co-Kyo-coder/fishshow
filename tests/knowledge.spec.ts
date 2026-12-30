@@ -35,7 +35,7 @@ const summary = (page: Page) => detail(page).locator(".reading-summary");
 const notesToggle = (page: Page) =>
   detail(page).getByRole("button", { name: "笔记", exact: true });
 
-test("视频知识为默认工作区，每日精选属于知识库且共用一个搜索框", async ({
+test("视频知识库首次打开和重载都默认选中每日精选，各分类共用搜索框", async ({
   page,
 }) => {
   const nav = page.getByRole("navigation", { name: "主导航" });
@@ -45,22 +45,16 @@ test("视频知识为默认工作区，每日精选属于知识库且共用一�
     "page",
   );
   await expect(nav.getByRole("button", { name: "项目管理" })).toBeVisible();
-  for (const name of [
-    "全部视频",
-    "每日精选",
-    "已总结",
-    "本地收藏",
-    "有笔记",
-    "有工具线索",
-  ]) {
-    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
-  }
+  const tabs = page
+    .getByRole("group", { name: "视频分类" })
+    .getByRole("button");
+  await expect(tabs).toHaveText(["每日精选", "全部视频", "本地收藏"]);
+  const categories = page.getByRole("group", { name: "全部视频子分类" });
+  await expect(categories).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "有工具线索" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "全部视频", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("订阅关键词")).toHaveCount(0);
-  await expect(page.getByLabel("搜索视频", { exact: true })).toHaveCount(1);
-  await page.getByRole("button", { name: "每日精选", exact: true }).click();
+  ).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByLabel("订阅关键词")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "每日精选", exact: true }),
@@ -70,7 +64,23 @@ test("视频知识为默认工作区，每日精选属于知识库且共用一�
   ).toBeVisible();
   await expect(page.getByLabel("搜索视频", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "全部视频", exact: true }).click();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(categories.getByRole("button")).toHaveText([
+    "全部",
+    "已总结",
+    "未总结",
+    "有笔记",
+  ]);
+  await categories.getByRole("button", { name: "已总结" }).click();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("还没有生成总结")).toBeVisible();
+  await tabs.last().click();
+  await expect(categories).toHaveCount(0);
   await expect(page.getByLabel("订阅关键词")).toHaveCount(0);
+  await expect(page.getByLabel("搜索视频", { exact: true })).toHaveCount(1);
+  await page.reload();
+  await expect(tabs.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("订阅关键词")).toBeVisible();
 });
 
 async function captureLibrary(page: Page, name: string) {
@@ -184,6 +194,7 @@ test("显式导入旧库摘要后可在独立知识库中打开", async ({ page 
   await expect(page.getByRole("button", { name: "编辑笔记" })).toBeVisible();
   await expect(page.getByRole("button", { name: "用于项目" })).toHaveCount(0);
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await rows(page).filter({ hasText: "历史工具笔记" }).click();
   await expect(notesToggle(page)).toHaveAttribute("aria-expanded", "false");
   await openNotes(page);
@@ -285,6 +296,7 @@ test("模型请求失败可以重试，已保存的字幕与摘要仍可使用",
   await page.getByRole("button", { name: "发送并提取" }).click();
   await expect(page.getByText("核对提取结果", { exact: true })).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await rows(page).filter({ hasText: title }).click();
   await openNotes(page);
   await expect(summary(page)).toContainText("只拼接相同颜色的边");
@@ -408,6 +420,7 @@ test("恢复旧笔记后可按知识点查找，重复备份不会产生第二�
   await expect
     .poll(() => page.evaluate(() => (window as any).__exported))
     .toEqual(backup);
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await page.getByLabel("搜索视频", { exact: true }).fill("边缘标签");
   const entry = rows(page).filter({ hasText: "旧版地图笔记" });
   await expect(entry).toHaveCount(1);
@@ -492,6 +505,7 @@ test("视频工具经确认登记，目录保留来源且笔记重新打开后�
     source: { title, url: videoUrl },
   });
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await rows(page).filter({ hasText: title }).click();
   await openNotes(page);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();

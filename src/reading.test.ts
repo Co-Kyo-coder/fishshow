@@ -121,6 +121,10 @@ describe("portable video notes", () => {
   it("retains source identity, accepted edits and original timecodes, and rejects unsafe imports", () => {
     const backup = parseBackup(exportText(note));
     expect(backup.entries[0].record).toEqual(note);
+    const dated = { ...note, created: 50 };
+    expect(parseBackup(exportText(dated)).entries[0].record).toEqual(dated);
+    const invalid = { ...note, created: -1 };
+    expect(() => parseBackup(exportText(invalid))).toThrow("结构无效");
     expect(backup.entries[0].transcript).toContain("01:15.000");
     expect(() =>
       parseBackup(

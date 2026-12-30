@@ -3,15 +3,18 @@
 # FFmpeg links to Gyan's Windows builds at https://ffmpeg.org/download.html
 # Digests are pinned from GitHub release assets and Hugging Face LFS metadata.
 [CmdletBinding(SupportsShouldProcess)]
-param()
+param(
+    [string]$ReleaseDirectory,
+    [switch]$SkipFFmpeg,
+    [switch]$SkipWhisper,
+    [switch]$SkipModel
+)
 
 $ErrorActionPreference = 'Stop'
-$release = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\release'))
+if (!$ReleaseDirectory) { $ReleaseDirectory = Join-Path $PSScriptRoot '..\release' }
+$release = [IO.Path]::GetFullPath($ReleaseDirectory)
 $target = Join-Path $release 'media-tools'
-if (Test-Path -LiteralPath $target) {
-    throw "The destination already exists. Existing files will be preserved. $target"
-}
-if (-not $PSCmdlet.ShouldProcess($target, 'Download and verify FFmpeg, whisper.cpp and ggml-base (277 MB)')) {
+if (-not $PSCmdlet.ShouldProcess($target, 'Download and verify local transcription components (up to 277 MB)')) {
     return
 }
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -73,6 +76,22 @@ function Expand-FishShowTools([string]$ArchivePath, [string]$Destination, [strin
     }
 }
 
+function Publish-FishShowTools([string]$Source, [string]$Destination) {
+    if (-not (Test-Path -LiteralPath $Destination)) {
+        [IO.Directory]::Move($Source, $Destination)
+        return
+    }
+    $dir = Get-Item -LiteralPath $Destination -Force
+    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a regular media-tools directory.'
+    }
+    # Repair a partial installation without replacing existing tools or models.
+    foreach ($item in (Get-ChildItem -LiteralPath $Source -File)) {
+        $dest = Join-Path $Destination $item.Name
+        if (-not (Test-Path -LiteralPath $dest)) { [IO.File]::Move($item.FullName, $dest) }
+    }
+}
+
 $releaseDir = [IO.Directory]::CreateDirectory($release)
 if ($releaseDir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
     throw 'The release folder cannot be a symbolic link or junction.'
@@ -90,24 +109,31 @@ try {
     $ffmpeg = Join-Path $cache 'ffmpeg.zip'
     $whisper = Join-Path $cache 'whisper.zip'
     $model = Join-Path $cache 'ggml-base.bin'
-    Save-FishShowAsset 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' $ffmpeg 119467219 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
-    Save-FishShowAsset 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' $whisper 9168428 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b'
-    Save-FishShowAsset 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin' $model 147951465 '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
-
-    Expand-FishShowTools $ffmpeg $tools @('ffmpeg.exe','ffprobe.exe')
-    # b5907 dynamically selects the CPU implementation for this machine.
-    Expand-FishShowTools $whisper $tools @(
-        'whisper-cli.exe','whisper.dll','ggml.dll','ggml-base.dll',
-        'ggml-cpu-x64.dll','ggml-cpu-sse42.dll','ggml-cpu-sandybridge.dll',
-        'ggml-cpu-haswell.dll','ggml-cpu-skylakex.dll','ggml-cpu-cannonlake.dll',
-        'ggml-cpu-cascadelake.dll','ggml-cpu-icelake.dll','ggml-cpu-alderlake.dll'
-    )
-    [IO.File]::Copy($model, (Join-Path $tools 'ggml-base.bin'), $false)
-    # Move only the complete, verified bundle. Directory.Move fails if the target exists.
-    [IO.Directory]::Move($tools, $target)
+    $downloads = @()
+    if (-not $SkipFFmpeg) {
+        Save-FishShowAsset 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' $ffmpeg 119467219 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        Expand-FishShowTools $ffmpeg $tools @('ffmpeg.exe','ffprobe.exe')
+        $downloads += $ffmpeg
+    }
+    if (-not $SkipWhisper) {
+        Save-FishShowAsset 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' $whisper 9168428 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b'
+        Expand-FishShowTools $whisper $tools @(
+            'whisper-cli.exe','whisper.dll','ggml.dll','ggml-base.dll',
+            'ggml-cpu-x64.dll','ggml-cpu-sse42.dll','ggml-cpu-sandybridge.dll',
+            'ggml-cpu-haswell.dll','ggml-cpu-skylakex.dll','ggml-cpu-cannonlake.dll',
+            'ggml-cpu-cascadelake.dll','ggml-cpu-icelake.dll','ggml-cpu-alderlake.dll'
+        )
+        $downloads += $whisper
+    }
+    if (-not $SkipModel) {
+        Save-FishShowAsset 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin' $model 147951465 '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
+        [IO.File]::Copy($model, (Join-Path $tools 'ggml-base.bin'), $false)
+        $downloads += $model
+    }
+    Publish-FishShowTools $tools $target
     Write-Host "Installed FishShow media tools in $target"
     # Clean up only the three known downloads after successful installation.
-    Remove-Item -LiteralPath $ffmpeg,$whisper,$model
+    foreach ($file in $downloads) { Remove-Item -LiteralPath $file }
     if (-not (Get-ChildItem -LiteralPath $cache -Force)) {
         [IO.Directory]::Delete($cache, $false)
     }

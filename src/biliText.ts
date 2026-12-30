@@ -15,6 +15,10 @@ export type SpeechOptions = { language: string; model: string };
 export type MediaStatus = {
   ffmpeg: boolean;
   whisper: boolean;
+  encoder?: boolean;
+  probe?: boolean;
+  whisperCli?: boolean;
+  ffmpegOverride?: boolean;
   models?: string[];
   defaultModel?: string;
 };

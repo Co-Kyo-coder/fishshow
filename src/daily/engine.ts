@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../api";
-import { readTranscript, readingError } from "../reading";
+import { listReadings, readTranscript, readingError } from "../reading";
 import {
   fetchBiliSubtitle,
   readBiliText,
@@ -12,11 +12,14 @@ import { captureMedia } from "../mediaFrames";
 import {
   blank,
   emptyMaterials,
+  hasVideoSources,
+  libraryBvids,
   locator,
   videoTarget,
   isDue,
   localDay,
-  ranking,
+  rankCandidates,
+  applyRanking,
   type Digest,
   type Hit,
   type Library,
@@ -34,6 +37,20 @@ import {
 } from "./storage";
 import type { VideoRow } from "./videoIndex";
 
+export type BatchAction =
+  | { kind: "collect" }
+  | { kind: "summarize"; revision: number; fetchMissing: boolean };
+
+type BatchReport = {
+  action: "采集" | "总结";
+  saved: number;
+  skipped: number;
+  failed: number;
+  remaining: number;
+  stopped: string;
+  details: string[];
+};
+
 type Snapshot = {
   queued: boolean;
   db: Library;
@@ -42,6 +59,7 @@ type Snapshot = {
   active: string;
   error: string;
   version: number;
+  batchReport?: BatchReport;
 };
 let state: Snapshot = {
   queued: false,
@@ -66,6 +84,9 @@ function update(patch: Partial<Snapshot>) {
 }
 export function dismissError() {
   update({ error: "" });
+}
+export function dismissBatchReport() {
+  update({ batchReport: undefined });
 }
 let channel: BroadcastChannel | undefined;
 async function reload() {
@@ -122,6 +143,7 @@ function saveVideo(video: Video, materials: Materials) {
     ...video,
     revision: (video.revision || 0) + 1,
     hasData: true,
+    collected: hasVideoSources(materials),
     short: materials.digest?.short,
   };
   const db = state.db;
@@ -230,11 +252,14 @@ export function savePreferences(prefs: Preferences) {
       JSON.stringify(p.keywords) !== JSON.stringify(prefs.keywords) ||
       p.hours !== prefs.hours ||
       p.minViews !== prefs.minViews ||
+      p.titleFilter !== prefs.titleFilter ||
       p.limit !== prefs.limit;
     await commit({
       ...state.db,
       prefs,
-      ...(changed ? { latest: [], refreshed: 0, failures: [] } : {}),
+      ...(changed
+        ? { latest: [], refreshed: 0, failures: [], titleReview: undefined }
+        : {}),
     });
     lastAttempt = 0;
   });
@@ -250,12 +275,14 @@ async function collect(
   video: Video,
   data: Materials,
   localPath: string | null = null,
+  prefix = "",
 ) {
   const { id, url } = video;
-  update({
-    active: id,
-    progress: localPath ? "检查本地字幕和画面" : "读取简介、置顶评论和热门评论",
-  });
+  function step(message: string) {
+    if (!prefix || !cancelled)
+      update({ active: id, progress: prefix + message });
+  }
+  step(localPath ? "检查本地字幕和画面" : "读取简介、置顶评论和热门评论");
   const warnings: string[] = [];
   let needsSpeech = Boolean(localPath);
   if (url && !localPath) {
@@ -289,7 +316,7 @@ async function collect(
       data.source !== "内嵌字幕" &&
       !(data.transcriptPinned && data.transcript.trim())
     ) {
-      update({ progress: "读取视频字幕" });
+      step("读取视频字幕");
       try {
         const subtitle = await fetchBiliSubtitle({
           url,
@@ -322,9 +349,7 @@ async function collect(
   }
   if ((url || localPath) && !warnings.some((w) => restrictedMessage.test(w))) {
     const transcribe = needsSpeech && !data.transcript.trim();
-    update({
-      progress: transcribe ? "提取画面并尝试本地转录" : "提取视频画面",
-    });
+    step(transcribe ? "提取画面并尝试本地转录" : "提取视频画面");
     try {
       const media = await captureMedia({
         url,
@@ -504,11 +529,12 @@ export async function activateTranscript(
   });
 }
 
-async function summarize(
+async function generateSummary(
   video: Video,
   data: Materials,
   expectedRevision: number,
   automatic = false,
+  prefix = "",
 ) {
   if (
     !data.transcript.trim() &&
@@ -520,7 +546,7 @@ async function summarize(
         : "没有可分析的文字，请补充字幕、简介或评论。",
     );
   }
-  update({ progress: "生成长短总结", active: video.id });
+  update({ progress: prefix + "生成长短总结", active: video.id });
   const digest = await invoke<Digest>("summarize_video", {
     title: video.title,
     transcript: data.transcript,
@@ -528,11 +554,25 @@ async function summarize(
     comments: summaryComments(data),
     expectedRevision,
   });
-  await saveVideo(current(video.id), {
+  return {
     ...data,
     digest,
     generatedAt: Date.now(),
-  });
+  };
+}
+async function summarize(
+  video: Video,
+  data: Materials,
+  expectedRevision: number,
+  automatic = false,
+) {
+  const result = await generateSummary(
+    video,
+    data,
+    expectedRevision,
+    automatic,
+  );
+  await saveVideo(current(video.id), result);
 }
 export function processVideo(
   id: string,
@@ -643,17 +683,216 @@ export async function syncVideoMaterials(
 let cancelled = false;
 export function cancelQueue() {
   cancelled = true;
-  update({ progress: "正在完成当前步骤，随后停止" });
+  update({ progress: "正在完成当前步骤，随后停止", queued: false });
 }
+
+type ResolveBatch = (rows: VideoRow[], videos: Video[]) => Promise<VideoRow[]>;
+
+// Reuse local text, including original subtitles attached to a standalone
+// note. Never send the note's own summary, edits or tools to the model.
+async function processBatchItem(
+  row: VideoRow,
+  action: BatchAction,
+  resolve: ResolveBatch,
+  prefix: string,
+  report: BatchReport,
+) {
+  let { video } = row;
+  const { note } = row;
+  const name = note?.item.title || video.title;
+  const data = await readMaterials(video.id);
+  if (cancelled) return;
+  if (
+    video.short ||
+    data.digest ||
+    (action.kind === "collect" && row.collected)
+  ) {
+    report.skipped++;
+    return;
+  }
+  if (action.kind === "summarize") {
+    const service = await invoke<{ configured: boolean; revision: number }>(
+      "get_ai_settings",
+    );
+    if (!service.configured || service.revision !== action.revision) {
+      report.stopped = "AI 设置已变更，请核对模型后重新确认。";
+      return;
+    }
+    if (note && !data.transcript.trim()) {
+      const original = await readTranscript(note.id);
+      if (original?.trim()) {
+        data.transcript = original;
+        data.source = "手动导入";
+      }
+    }
+  }
+  if (cancelled) return;
+  // Note edits use a separate lock. Verify their association immediately
+  // before sending text and before committing any results from a long call.
+  async function stillCurrent() {
+    if (!note || (await resolve([row], state.db.videos)).length) return true;
+    report.skipped++;
+    report.details.push(name + " · 笔记已变化，已跳过。");
+    return false;
+  }
+  if (
+    !hasVideoSources(data) &&
+    video.url &&
+    (action.kind === "collect" || action.fetchMissing)
+  ) {
+    video = await collect(video, data, null, prefix);
+    const warning = data.warnings.join("；");
+    if (restrictedMessage.test(warning))
+      report.stopped = "平台限制访问，请稍后重试。";
+    if (!hasVideoSources(data)) throw Error(warning || "没有获取到可用素材。");
+    if (!(await stillCurrent())) return;
+    // Keep new materials even if the model fails or the queue stops.
+    await saveVideo(video, data);
+    video = current(video.id);
+    row = { ...row, video, persisted: true };
+    if (warning) report.details.push(name + " · 已保存部分素材。" + warning);
+    if (action.kind === "collect") {
+      report.saved++;
+      return;
+    }
+  }
+  if (action.kind === "collect") {
+    report.skipped++;
+    return;
+  }
+  if (cancelled || report.stopped) return;
+  if (
+    !data.transcript.trim() &&
+    !data.description.trim() &&
+    !data.comments.length
+  ) {
+    report.skipped++;
+    report.details.push(name + " · 没有可总结的文字，已跳过。");
+    return;
+  }
+  if (!(await stillCurrent()) || cancelled) return;
+  const result = await generateSummary(
+    video,
+    data,
+    action.revision,
+    false,
+    prefix,
+  );
+  if (!(await stillCurrent())) return;
+  await saveVideo(video, result);
+  report.saved++;
+}
+
+// Use a single writer lock and a fixed queue. In an "uncollected" view
+// successfully saved rows disappear as soon as each individual write commits.
+export function runVideoBatch(
+  action: BatchAction,
+  total: number,
+  targets: VideoRow[],
+  resolve: ResolveBatch,
+) {
+  const label = action.kind === "collect" ? "采集" : "总结";
+  return run("准备批量" + label, async () => {
+    if (!desktop) throw Error("请在桌面版中批量" + label + "。");
+    cancelled = false;
+    update({ queued: true, batchReport: undefined });
+    const queue = await resolve(targets, state.db.videos);
+    const report: BatchReport = {
+      action: label,
+      saved: 0,
+      skipped: total - queue.length,
+      failed: 0,
+      remaining: queue.length,
+      stopped: "",
+      details: [],
+    };
+    for (const [index, row] of queue.entries()) {
+      if (cancelled || report.stopped) break;
+      const { video, note } = row;
+      const name = note?.item.title || video.title;
+      const prefix = `批量${label} ${index + 1} / ${queue.length} · `;
+      update({ active: video.id, progress: prefix + "核对已有素材" });
+      try {
+        await processBatchItem(row, action, resolve, prefix, report);
+      } catch (error) {
+        const reason = readingError(error);
+        report.failed++;
+        report.details.push(name + " · " + label + "失败。" + reason);
+        if (restrictedMessage.test(reason))
+          report.stopped = "平台限制访问，请稍后重试。";
+        if (
+          action.kind === "summarize" &&
+          /AI 设置|API 密钥|HTTP (401|403|404|429)|模型接口已限流/.test(reason)
+        )
+          report.stopped = "请检查 AI 设置或服务额度后重试。";
+        if (
+          error instanceof DOMException &&
+          error.name === "QuotaExceededError"
+        )
+          report.stopped = "本机存储空间不足。";
+      }
+    }
+    report.remaining = total - report.saved - report.skipped - report.failed;
+    if (cancelled && report.remaining && !report.stopped)
+      report.stopped = "已按要求停止后续任务。";
+    update({ batchReport: report });
+  });
+}
+
+async function screenTitles(
+  videos: Video[],
+  criteria: string,
+  expectedRevision: number | undefined,
+) {
+  const service = await invoke<{ configured: boolean; revision: number }>(
+    "get_ai_settings",
+  );
+  if (
+    !service.configured ||
+    expectedRevision === undefined ||
+    service.revision !== expectedRevision
+  )
+    throw Error(
+      "AI 服务已变更，请在「视频来源 → 关键词订阅」核对模型并重新保存。",
+    );
+
+  const kept: Video[] = [];
+  const batchSize = 20;
+  for (let i = 0; i < videos.length && !cancelled; i += batchSize) {
+    const batch = videos.slice(i, i + batchSize);
+    update({
+      progress: `AI 正在筛选标题 · ${i + 1}–${i + batch.length} / ${videos.length}`,
+    });
+    const decisions = await invoke<boolean[]>("filter_video_titles", {
+      criteria,
+      titles: batch.map((v) => v.title),
+      expectedRevision,
+    });
+    if (
+      !Array.isArray(decisions) ||
+      decisions.length !== batch.length ||
+      decisions.some((keep) => typeof keep !== "boolean")
+    )
+      throw Error("模型返回的筛选结果不完整，请重试。");
+    kept.push(...batch.filter((_, index) => decisions[index]));
+  }
+  return kept;
+}
+
 async function refresh(automatic: boolean) {
   const { db } = state;
   const now = new Date();
   if (automatic && !isDue(db, now)) return;
-  const { keywords, hours, limit, autoCount, aiRevision } = db.prefs;
+  const { keywords, hours, limit, autoCount, aiRevision, titleFilter } =
+    db.prefs;
   if (!desktop || !keywords.length) throw Error("请在桌面版设置关键词。");
   cancelled = false;
   update({ queued: true });
   const groups: { keyword: string; hits: Hit[] }[] = [];
+  const noteUrls = async () =>
+    (await listReadings()).map((note) => note.item.sourceUrl);
+  const known = libraryBvids(db.videos, await noteUrls());
+  const excludeBvids = [...known];
   const failures: string[] = [];
   let restricted = false;
   for (const keyword of keywords) {
@@ -664,6 +903,7 @@ async function refresh(automatic: boolean) {
         keyword,
         hours,
         limit,
+        excludeBvids,
       });
       groups.push({ keyword, hits });
     } catch (error) {
@@ -678,19 +918,47 @@ async function refresh(automatic: boolean) {
     if (automatic) await commit({ ...db, scheduled: localDay(now) });
     return;
   }
-  const result = groups.length ? ranking(db, groups, Date.now()) : {};
-  // Reserve today's automatic batch before any model request, even across restarts.
+  // Notes can be saved by a separate reader while the daily writer is busy.
+  const excludeNewNotes = async () => {
+    for (const bv of libraryBvids([], await noteUrls())) known.add(bv);
+  };
+  if (groups.length) await excludeNewNotes();
+  const timestamp = Date.now();
+  const candidates = rankCandidates(db, groups, timestamp, known);
+  const scheduled =
+    automatic && (groups.length || restricted) ? localDay(now) : db.scheduled;
+  let top = candidates;
+  if (titleFilter && candidates.length) {
+    // Reserve today's run before the first paid call, even across restarts.
+    if (automatic) await commit({ ...db, scheduled });
+    try {
+      top = await screenTitles(candidates, titleFilter, aiRevision);
+    } catch (error) {
+      if (cancelled) return;
+      throw Error("AI 标题筛选失败，本次未更新榜单。" + readingError(error));
+    }
+    if (cancelled) return;
+    await excludeNewNotes();
+    top = top.filter((video) => !known.has(video.bvid));
+  }
+  // Only publish a complete review. Previously saved entries keep their original data.
   await commit({
     ...db,
-    ...result,
+    ...(groups.length
+      ? {
+          ...applyRanking(db, top, timestamp),
+          titleReview: titleFilter
+            ? { checked: candidates.length, kept: top.length }
+            : undefined,
+        }
+      : {}),
     failures,
-    scheduled:
-      automatic && (groups.length || restricted) ? localDay(now) : db.scheduled,
+    scheduled,
   });
   if (
     restricted ||
     !automatic ||
-    !groups.length ||
+    !top.length ||
     !autoCount ||
     aiRevision === undefined
   )

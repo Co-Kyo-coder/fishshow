@@ -114,9 +114,12 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
           if (cmd in failures) throw new Error(failures[cmd]);
           if (
             args.expectedRevision !== undefined &&
-            ["save_ai_settings", "analyze_video", "summarize_video"].includes(
-              cmd,
-            ) &&
+            [
+              "save_ai_settings",
+              "analyze_video",
+              "summarize_video",
+              "filter_video_titles",
+            ].includes(cmd) &&
             args.expectedRevision !== ai.revision
           )
             throw new Error("字幕 AI 设置已更改");

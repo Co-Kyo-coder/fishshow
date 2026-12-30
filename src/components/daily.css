@@ -163,6 +163,13 @@
 .suggestions {
   margin: 16px 0 24px;
 }
+.title-filter {
+  margin-top: 24px;
+}
+.title-filter textarea {
+  display: block;
+  margin-top: 8px;
+}
 .suggestions button,
 .daily-keywords button,
 .daily-tag {
@@ -312,6 +319,12 @@
   width: 10px;
   height: 2px;
   background: currentColor;
+}
+.video-list-actions {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .video-list-controls .button {
   flex: 1 0 auto;
@@ -475,6 +488,32 @@
 }
 .daily-working button {
   margin-left: auto;
+}
+.collection-report {
+  margin: 16px 0;
+  border-left: 4px solid var(--color-mint);
+  padding: 0 12px;
+  font-size: 14px;
+}
+.collection-report > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.collection-report strong {
+  flex: none;
+}
+.collection-report .icon-button {
+  margin-left: auto;
+}
+.collection-report summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+.collection-report ul {
+  padding-left: 20px;
+  max-height: 25dvh;
+  overflow: auto;
 }
 
 .daily-frames {
@@ -722,8 +761,68 @@
   margin-top: 16px;
   gap: 16px;
 }
+.video-filters,
+.video-date-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+.video-filters {
+  flex-wrap: wrap;
+  margin: 16px 0 0;
+}
+.video-categories {
+  display: inline-flex;
+  border: var(--rule);
+}
+.video-categories button {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-weight: 700;
+}
+.video-categories button + button {
+  border-left: var(--rule);
+}
+.video-categories button[aria-pressed="true"] {
+  background: var(--color-yellow);
+}
+.video-categories button:hover {
+  color: var(--canvas);
+  background: var(--ink);
+}
+.video-filters :is(input, select) {
+  min-height: 40px;
+  min-width: 0;
+  padding: 6px 8px;
+}
+.video-date-range input {
+  flex: 1 1 136px;
+  width: 136px;
+}
+.video-filters [role="alert"] {
+  flex-basis: 100%;
+  font-weight: 700;
+}
 .daily .reading-first {
   margin-top: 32px;
+}
+@media (min-width: 741px) and (max-width: 940px) {
+  .video-filters,
+  .video-date-range {
+    gap: 6px;
+  }
+  .video-categories button {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+  .video-filters select {
+    padding-inline: 4px;
+  }
+  .video-filters .text-link {
+    padding-inline: 0;
+  }
 }
 .daily .reading-start .reading-entry > strong {
   margin-top: 64px;
@@ -861,6 +960,27 @@
     flex: auto;
   }
   .daily .shelf-toolbar .reading-filter {
+    font-size: 12px;
+  }
+  .video-categories {
+    flex: 1 1 calc(100% - 80px);
+    order: -1;
+  }
+  .video-filters .text-link {
+    order: -1;
+  }
+  .video-categories button {
+    flex: auto;
+    padding-inline: 6px;
+  }
+  .video-filters select {
+    flex: 1 1 120px;
+  }
+  .video-date-range {
+    flex: 1 1 100%;
+  }
+  .video-date-range input {
+    padding-inline: 4px;
     font-size: 12px;
   }
   .daily .daily-actions {

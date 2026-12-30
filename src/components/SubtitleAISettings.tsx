@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { modelNames, type MediaStatus } from "../biliText";
+import { MediaToolsPanel, useMediaTools } from "./MediaTools";
 import "./SubtitleAISettings.css";
 
 export type AISettings = {
@@ -37,79 +37,14 @@ function legacyDraft() {
   return null;
 }
 
-function LocalMediaTools({ status }: { status?: MediaStatus }) {
-  const [local, setLocal] = useState<MediaStatus>();
-  const [error, setError] = useState("");
-  const media = status ?? local;
-  useEffect(() => {
-    if (status || !isTauri()) return;
-    let request = 0;
-    async function check() {
-      const token = ++request;
-      try {
-        const next = await invoke<MediaStatus>("video_media_status");
-        if (request === token) {
-          setLocal(next);
-          setError("");
-        }
-      } catch (e) {
-        if (request === token) setError(String(e));
-      }
-    }
-    void check();
-    window.addEventListener("focus", check);
-    return () => {
-      request++;
-      window.removeEventListener("focus", check);
-    };
-  }, [status]);
-  if (!isTauri()) return null;
-  return (
-    <section className="daily-tools card">
-      <h2>本地截图和语音转录</h2>
-      {media ? (
-        <p>
-          FFmpeg 与 ffprobe · {media.ffmpeg ? "已就绪" : "未检测到"}　 Whisper
-          与模型 · {media.whisper ? "已就绪" : "未检测到"}
-          {media.defaultModel && (
-            <>
-              <br />
-              默认转录模型 · {modelNames[media.defaultModel]}
-            </>
-          )}
-        </p>
-      ) : error ? (
-        <p role="alert">{error}</p>
-      ) : (
-        <p role="status">正在检查本地工具…</p>
-      )}
-      <p>
-        优先读取 B 站字幕。没有可用字幕时，使用 FFmpeg 和 whisper.cpp
-        在本机转录。在视频详情的「原始资料」里可以选择转录语言和模型，也可转录本地音视频。
-      </p>
-      {media && (!media.ffmpeg || !media.whisper) && (
-        <p>
-          在 FishShow 源码目录运行{" "}
-          <code>
-            powershell.exe -NoProfile -File .\scripts\install-media.ps1
-          </code>{" "}
-          可安装到发布目录。也可在程序旁放置
-          ffmpeg.exe、ffprobe.exe、whisper-cli.exe 及其依赖和 ggml-base.bin。
-        </p>
-      )}
-    </section>
-  );
-}
-
 export function SubtitleAISettings({
   onDirty,
   back,
-  media,
 }: {
   onDirty?: (dirty: boolean) => void;
   back?: ReactNode;
-  media?: MediaStatus;
 } = {}) {
+  const tools = useMediaTools();
   const [saved, setSaved] = useState<AISettings | null>(null);
   const [endpoint, setEndpoint] = useState(initialEndpoint);
   const [model, setModel] = useState("");
@@ -230,7 +165,7 @@ export function SubtitleAISettings({
       <header className="page-heading">
         <div>
           <h1>AI 设置</h1>
-          <p>用于每日精选的长短总结和视频笔记的 AI 提取。</p>
+          <p>用于关键词订阅的标题筛选、视频总结和笔记提取。</p>
         </div>
         {back}
       </header>
@@ -392,7 +327,12 @@ export function SubtitleAISettings({
           </div>
         )}
       </form>
-      <LocalMediaTools status={media} />
+      {isTauri() && (
+        <section className="daily-tools card">
+          <h2>本地截图和语音转录</h2>
+          <MediaToolsPanel tools={tools} />
+        </section>
+      )}
     </section>
   );
 }

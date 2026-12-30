@@ -42,8 +42,25 @@ for (const [width, height] of [
     await page.goto("/");
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
+    await expect(button("每日精选")).toHaveAttribute("aria-pressed", "true");
+    await button("全部视频").click();
     await expect(button("导入字幕或文本")).toBeVisible();
     await checkLayout(page, "library");
+    const more = page.getByLabel("更多", { exact: true });
+    await more.click();
+    const menu = page.locator(".reading-menu > div");
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    expect(
+      await menu.evaluate((panel) =>
+        [panel, ...panel.querySelectorAll("button")].every(
+          (item) => item.scrollWidth <= item.clientWidth,
+        ),
+      ),
+      "更多菜单的图标和文字应完整显示在边框内",
+    ).toBe(true);
+    await checkLayout(page, "library-menu");
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
     await button("每日精选").click();
     await expect(page.getByLabel("订阅关键词")).toBeVisible();
     await checkLayout(page, "daily");
@@ -125,7 +142,7 @@ for (const [width, height] of [
     await checkLayout(page, "scope");
     await page.getByRole("main").evaluate((el) => el.scrollTo(0, 0));
     await button("关键词订阅").click();
-    await expect(page.getByLabel("订阅关键词")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "订阅关键词" })).toBeVisible();
     await checkLayout(page, "keywords");
     await button("取消").click();
     await button("项目管理").click();

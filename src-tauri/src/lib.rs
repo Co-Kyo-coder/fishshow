@@ -9,6 +9,7 @@ mod bili_feed;
 mod video_ai;
 mod bili_discovery;
 mod video_digest;
+mod title_filter;
 mod video_media;
 mod ai_settings;
 mod reading_actions;
@@ -492,10 +493,12 @@ pub fn run() {
             bili_discovery::search_bili_videos,
             bili_discovery::read_bili_context,
             video_digest::summarize_video,
+            title_filter::filter_video_titles,
             video_media::video_media,
             video_media::transcribe_video,
             video_media::export::download_video,
             video_media::video_media_status,
+            video_media::install::install_media_tools,
             ai_settings::get_ai_settings,
             ai_settings::save_ai_settings,
             migration::legacy_preview,

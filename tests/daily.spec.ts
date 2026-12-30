@@ -78,8 +78,10 @@ async function setup(page: Page) {
   await expect(
     page.getByRole("heading", { level: 1, name: "视频知识库" }),
   ).toBeVisible();
-  await expect(page.getByLabel("订阅关键词")).toHaveCount(0);
-  await click(page, "每日精选");
+  await expect(page.getByRole("button", { name: "每日精选" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(page.getByLabel("订阅关键词")).toBeVisible();
 }
 async function search(page: Page) {
@@ -90,6 +92,598 @@ async function search(page: Page) {
     page.getByRole("heading", { name: "本地运行大模型的三种方法" }),
   ).toBeVisible();
 }
+async function collectAll(page: Page) {
+  await click(page, "多选");
+  await page.getByRole("checkbox", { name: /^全选筛选结果/ }).check();
+  await click(page, "批量采集");
+  await click(page, "确定");
+}
+
+test("每日精选和全部视频可多选批量采集，仅采集勾选的新条目，不调用 AI", async ({
+  page,
+}) => {
+  await setup(page);
+  await search(page);
+  const batch = page.getByRole("button", { name: "批量采集", exact: true });
+  await click(page, "多选");
+  await expect(batch).toBeDisabled();
+  await page.getByLabel("选择视频 本地运行大模型的三种方法").check();
+  for (const width of [390, 840, 1320]) {
+    await page.setViewportSize({ width, height: 820 });
+    await batch.scrollIntoViewIfNeeded();
+    expect(
+      await page
+        .locator(".video-list-controls")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    if (process.env.FISHSHOW_SCREENSHOTS)
+      await page.screenshot({ path: `test-results/batch-${width}.png` });
+  }
+  await batch.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "已选 1 条，预计采集 1 条",
+  );
+  await click(page, "取消");
+  expect(await count(page, "read_bili_context")).toBe(0);
+  await batch.click();
+  await click(page, "确定");
+  const report = page.locator(".collection-report");
+  await expect(report).toContainText("已采集 1 条，跳过 0 条，失败 0 条");
+  expect(await count(page, "read_bili_subtitles")).toBe(1);
+  await click(page, "关闭采集结果");
+  await page.evaluate(() => {
+    (window as any).__test.defaults.read_bili_subtitles.sourceUrl =
+      "https://www.bilibili.com/video/BV1xx411c7mE";
+  });
+  await click(page, "全部视频");
+  await collectAll(page);
+  await expect(report).toContainText("已采集 1 条，跳过 1 条，失败 0 条");
+  expect(await count(page, "read_bili_context")).toBe(2);
+  expect(await count(page, "read_bili_subtitles")).toBe(2);
+  expect(await count(page, "video_media")).toBe(2);
+  expect(await count(page, "summarize_video")).toBe(0);
+  await page.reload();
+  await click(page, "全部视频");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("collected");
+  await expect(page.locator(".daily-index>button")).toHaveCount(2);
+  await click(page, "多选");
+  await page.getByRole("checkbox", { name: /^全选筛选结果/ }).check();
+  await expect(batch).toBeDisabled();
+});
+
+test("批量采集在未采集筛选下逐条保存，字幕来源错误时继续处理其他视频", async ({
+  page,
+}) => {
+  await setup(page);
+  await search(page);
+  await page.evaluate(() => {
+    (window as any).__test.defaults.read_bili_subtitles.sourceUrl =
+      "https://www.bilibili.com/video/BV1xx411c7mE";
+  });
+  await click(page, "全部视频");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("pending");
+  await collectAll(page);
+  const report = page.locator(".collection-report");
+  await expect(report).toContainText("已采集 1 条，跳过 0 条，失败 1 条");
+  await report.locator("summary").click();
+  await expect(report.locator("li")).toContainText("分 P 不一致");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await expect(page.locator(".daily-index>button")).toContainText(
+    "本地运行大模型",
+  );
+  expect(await count(page, "read_bili_subtitles")).toBe(2);
+  expect(await count(page, "video_media")).toBe(1);
+});
+
+test("未采集列表缩短时批量采集仍按原顺序完成，保留已有手写笔记", async ({
+  page,
+}) => {
+  await setup(page);
+  await search(page);
+  await openNotes(page);
+  await click(page, "新建笔记");
+  const editor = page.getByRole("dialog", { name: "编辑笔记" });
+  await editor.getByLabel("摘要").fill("保留我的记录");
+  await editor.getByRole("button", { name: "保存笔记" }).click();
+  await expect(page.locator(".reading-summary")).toHaveText("保留我的记录");
+  await page.evaluate(() => {
+    const { defaults, requests } = (window as any).__test;
+    const original = defaults.read_bili_subtitles;
+    Object.defineProperty(defaults, "read_bili_subtitles", {
+      get: () => ({ ...original, sourceUrl: requests.at(-1).args.url }),
+    });
+  });
+  await click(page, "全部视频");
+  const status = page.getByLabel("采集状态", { exact: true });
+  await status.selectOption("pending");
+  await collectAll(page);
+  await expect(page.locator(".collection-report")).toContainText(
+    "已采集 2 条，跳过 0 条，失败 0 条",
+  );
+  await expect(page.getByText("没有符合筛选条件的视频")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      (window as any).__test.requests
+        .filter((r: any) =>
+          ["read_bili_context", "read_bili_subtitles", "video_media"].includes(
+            r.cmd,
+          ),
+        )
+        .map((r: any) => r.args.url.split("/").at(-1)),
+    ),
+  ).toEqual([
+    "BV1xx411c7mD",
+    "BV1xx411c7mD",
+    "BV1xx411c7mD",
+    "BV1xx411c7mE",
+    "BV1xx411c7mE",
+    "BV1xx411c7mE",
+  ]);
+  await status.selectOption("collected");
+  await click(page, "有笔记");
+  await openNotes(page);
+  await expect(page.locator(".reading-summary")).toHaveText("保留我的记录");
+  expect(await count(page, "summarize_video")).toBe(0);
+});
+
+test("批量采集可停止后续任务，当前视频仍然保存", async ({ page }) => {
+  await setup(page);
+  await search(page);
+  await page.evaluate(() => {
+    const t = (window as any).__test;
+    const result = t.defaults.read_bili_context;
+    t.defaults.read_bili_context = new Promise((resolve) => {
+      t.finish = () => resolve(result);
+    });
+  });
+  await collectAll(page);
+  await expect.poll(() => count(page, "read_bili_context")).toBe(1);
+  await expect(page.locator(".daily > .daily-working")).toContainText(
+    "批量采集 1 / 2",
+  );
+  await click(page, "停止后续任务");
+  await page.evaluate(() => (window as any).__test.finish());
+  const report = page.locator(".collection-report");
+  await expect(report).toContainText("批量采集已停止");
+  await expect(report).toContainText(
+    "已采集 1 条，跳过 0 条，失败 0 条，未处理 1 条",
+  );
+  expect(await count(page, "read_bili_context")).toBe(1);
+  expect(await count(page, "video_media")).toBe(1);
+});
+
+test("批量采集遇到平台验证立即停止，失败视频仍可重试", async ({ page }) => {
+  await setup(page);
+  await search(page);
+  await page.evaluate(() => {
+    (window as any).__test.failures.read_bili_context = "B 站要求验证";
+  });
+  await collectAll(page);
+  await expect(page.locator(".collection-report")).toContainText(
+    "平台限制访问",
+  );
+  await expect(page.locator(".collection-report")).toContainText(
+    "失败 1 条，未处理 1 条",
+  );
+  expect(await count(page, "read_bili_context")).toBe(1);
+  expect(await count(page, "read_bili_subtitles")).toBe(0);
+  expect(await count(page, "video_media")).toBe(0);
+  await click(page, "全部视频");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("pending");
+  await expect(page.locator(".daily-index>button")).toHaveCount(2);
+});
+
+async function summarySelection(page: Page) {
+  await click(page, "多选");
+  await page.getByRole("checkbox", { name: /^全选筛选结果/ }).check();
+  await click(page, "批量总结");
+}
+
+async function twoVideos(page: Page) {
+  await setup(page);
+  await search(page);
+  await page.evaluate(() => {
+    const { defaults, requests } = (window as any).__test;
+    Object.defineProperty(defaults, "read_bili_subtitles", {
+      get() {
+        const url = requests.at(-1).args.url;
+        return { sourceUrl: url, transcript: "字幕 " + url.split("/").at(-1) };
+      },
+    });
+  });
+}
+
+test("每日精选批量总结确认模型和费用，复用素材并跳过已有总结", async ({
+  page,
+}) => {
+  await twoVideos(page);
+  await click(page, "仅采集素材");
+  await click(page, "确定");
+  await expect(page.getByRole("button", { name: "重新采集" })).toBeVisible();
+  await summarySelection(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("已选 2 条，预计总结 2 条");
+  await expect(dialog).toContainText("reader（http://127.0.0.1:11434/v1）");
+  await expect(dialog).toContainText("14 次");
+  await expect(dialog).toContainText("缺少素材");
+  await click(page, "取消");
+  expect(await count(page, "summarize_video")).toBe(0);
+  expect(await count(page, "read_bili_context")).toBe(1);
+  await click(page, "批量总结");
+  await click(page, "确定");
+  await expect(page.locator(".collection-report")).toContainText(
+    "已总结 2 条，跳过 0 条，失败 0 条",
+  );
+  expect(await count(page, "read_bili_subtitles")).toBe(2);
+  expect(await count(page, "video_media")).toBe(2);
+  const calls = await page.evaluate(() =>
+    (window as any).__test.requests
+      .filter((r: any) => r.cmd === "summarize_video")
+      .map((r: any) => r.args),
+  );
+  expect(calls).toMatchObject([
+    {
+      expectedRevision: 1,
+      transcript: "字幕 BV1xx411c7mD",
+      title: "本地运行大模型的三种方法",
+    },
+    {
+      expectedRevision: 1,
+      transcript: "字幕 BV1xx411c7mE",
+      title: "小模型的图像识别",
+    },
+  ]);
+  await page.reload();
+  await click(page, "全部视频");
+  await click(page, "已总结");
+  await expect(page.locator(".daily-index>button")).toHaveCount(2);
+  await expect(longSummary(page)).toContainText("长总结正文");
+  await click(page, "多选");
+  await page.getByRole("checkbox", { name: /^全选筛选结果/ }).check();
+  await expect(page.getByRole("button", { name: "批量总结" })).toBeDisabled();
+  expect(await count(page, "summarize_video")).toBe(0);
+});
+
+test("未总结可全选批量总结，成功移出列表，失败留在原分类重试", async ({
+  page,
+}) => {
+  await twoVideos(page);
+  await click(page, "全部视频");
+  await click(page, "未总结");
+  const rows = page.locator(".daily-index>button");
+  await expect(rows).toHaveCount(2);
+  await page.evaluate(() => {
+    const { defaults } = (window as any).__test;
+    const result = defaults.summarize_video;
+    let calls = 0;
+    Object.defineProperty(defaults, "summarize_video", {
+      get() {
+        if (++calls === 2) throw Error("总结失败");
+        return result;
+      },
+    });
+  });
+  await summarySelection(page);
+  await expect(page.getByRole("dialog")).toContainText(
+    "已选 2 条，预计总结 2 条",
+  );
+  await click(page, "确定");
+  await expect(page.locator(".collection-report")).toContainText(
+    "已总结 1 条，跳过 0 条，失败 1 条",
+  );
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("小模型的图像识别");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("collected");
+  await expect(rows).toHaveCount(1);
+  await click(page, "清除筛选");
+  await summarySelection(page);
+  await expect(page.getByRole("dialog")).toContainText(
+    "已选 1 条，预计总结 1 条",
+  );
+  await click(page, "确定");
+  await expect(page.getByText("暂无待总结的视频")).toBeVisible();
+  await click(page, "已总结");
+  await expect(rows).toHaveCount(2);
+  expect(await count(page, "summarize_video")).toBe(3);
+  expect(await count(page, "read_bili_context")).toBe(2);
+  await page.reload();
+  await click(page, "全部视频");
+  await click(page, "未总结");
+  await expect(page.getByText("暂无待总结的视频")).toBeVisible();
+});
+
+test("全部视频批量总结失败保留新素材，重试只处理未成功的视频", async ({
+  page,
+}) => {
+  await twoVideos(page);
+  await click(page, "全部视频");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("pending");
+  await page.evaluate(() => {
+    const t = (window as any).__test;
+    const result = t.defaults.summarize_video;
+    let first = true;
+    Object.defineProperty(t.defaults, "summarize_video", {
+      get() {
+        if (first) {
+          first = false;
+          throw Error("模型本次生成失败");
+        }
+        return result;
+      },
+    });
+  });
+  await summarySelection(page);
+  await click(page, "确定");
+  const report = page.locator(".collection-report");
+  await expect(report).toContainText("已总结 1 条，跳过 0 条，失败 1 条");
+  await report.locator("summary").click();
+  await expect(report.locator("li")).toContainText("模型本次生成失败");
+  await expect(page.getByText("没有符合筛选条件的视频")).toBeVisible();
+  await click(page, "清除筛选");
+  await summarySelection(page);
+  await expect(page.getByRole("dialog")).toContainText(
+    "已选 2 条，预计总结 1 条",
+  );
+  await click(page, "确定");
+  await expect(report).toContainText("已总结 1 条，跳过 1 条，失败 0 条");
+  expect(await count(page, "read_bili_context")).toBe(2);
+  expect(await count(page, "summarize_video")).toBe(3);
+});
+
+test("批量总结可在生成期间停止，保留当前的结果，不启动下一条", async ({
+  page,
+}) => {
+  await twoVideos(page);
+  await page.evaluate(() => {
+    const t = (window as any).__test;
+    const result = t.defaults.summarize_video;
+    t.defaults.summarize_video = new Promise((resolve) => {
+      t.finish = () => resolve(result);
+    });
+  });
+  await summarySelection(page);
+  await click(page, "确定");
+  await expect(page.locator(".daily > .daily-working")).toContainText(
+    "批量总结 1 / 2 · 生成长短总结",
+  );
+  await click(page, "停止后续任务");
+  await page.evaluate(() => (window as any).__test.finish());
+  await expect(page.locator(".collection-report")).toContainText(
+    "已总结 1 条，跳过 0 条，失败 0 条，未处理 1 条",
+  );
+  expect(await count(page, "read_bili_context")).toBe(1);
+  expect(await count(page, "summarize_video")).toBe(1);
+});
+
+test("批量总结在确认后更换模型时停止，不采集或传送文字", async ({ page }) => {
+  await twoVideos(page);
+  await summarySelection(page);
+  await page.evaluate(() => (window as any).__test.ai.revision++);
+  await click(page, "确定");
+  await expect(page.locator(".collection-report")).toContainText(
+    "AI 设置已变更",
+  );
+  expect(await count(page, "read_bili_context")).toBe(0);
+  expect(await count(page, "summarize_video")).toBe(0);
+});
+
+test("批量总结确认时未设置模型会先解释用途，取消不会丢失勾选", async ({
+  page,
+}) => {
+  await twoVideos(page);
+  await page.evaluate(() => {
+    (window as any).__test.ai.configured = false;
+    window.dispatchEvent(new Event("fishshow-ai-settings-saved"));
+  });
+  await expect(
+    page.getByRole("button", { name: "设置总结模型" }),
+  ).toBeVisible();
+  await summarySelection(page);
+  await expect(page.getByRole("dialog")).toContainText(
+    "批量总结需要先设置 AI 模型",
+  );
+  await click(page, "取消");
+  await expect(page.getByText("已选 2 / 2")).toBeVisible();
+  expect(await count(page, "read_bili_context")).toBe(0);
+  expect(await count(page, "summarize_video")).toBe(0);
+});
+
+test("批量总结遇到模型限流停止，保留已采集的素材", async ({ page }) => {
+  await twoVideos(page);
+  await page.evaluate(() => {
+    (window as any).__test.failures.summarize_video =
+      "模型接口已限流或额度不足（HTTP 429）";
+  });
+  await summarySelection(page);
+  await click(page, "确定");
+  const report = page.locator(".collection-report");
+  await expect(report).toContainText("批量总结已停止");
+  await expect(report).toContainText("失败 1 条，未处理 1 条");
+  expect(await count(page, "summarize_video")).toBe(1);
+  expect(await count(page, "read_bili_context")).toBe(1);
+  await click(page, "全部视频");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("collected");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+});
+
+test("批量总结复用独立笔记的字幕和本地资料，无需访问 B 站", async ({
+  page,
+}) => {
+  await setup(page);
+  await click(page, "全部视频");
+  await click(page, "导入字幕或文本");
+  await page.getByLabel("选择字幕文件").setInputFiles({
+    name: "第一条.srt",
+    mimeType: "application/x-subrip",
+    buffer: Buffer.from(
+      "1\n00:00:01,000 --> 00:00:05,000\n从独立笔记读取原文。\n",
+    ),
+  });
+  await expect(page.getByLabel("视频标题")).toHaveValue("第一条");
+  await click(page, "提取并保存");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await click(page, "添加视频");
+  await page.getByLabel("视频标题").fill("本地片段");
+  await page.getByLabel("字幕或逐字稿").fill("这是本地导入的字幕。");
+  await click(page, "保存素材");
+  await expect(page.locator(".daily-index>button")).toHaveCount(2);
+  await summarySelection(page);
+  await expect(page.getByRole("dialog")).not.toContainText("先采集");
+  await click(page, "确定");
+  await expect(page.locator(".collection-report")).toContainText("已总结 2 条");
+  expect(await count(page, "read_bili_context")).toBe(0);
+  expect(await count(page, "read_bili_subtitles")).toBe(0);
+  expect(await count(page, "video_media")).toBe(0);
+  await click(page, "已总结");
+  await expect(page.locator(".daily-index>button")).toHaveCount(2);
+  await click(page, "有笔记");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await openSourcesTab(page);
+  await expect(transcriptText(page)).toContainText("从独立笔记读取原文");
+});
+
+test("每词最多 100 条，刷新只显示新 BV，旧条目仍在全部视频", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByLabel("每词最多").selectOption("100");
+  await page.getByLabel("订阅关键词").fill("AI");
+  await page.getByLabel("每天自动更新榜单").uncheck();
+  await page.evaluate(() => {
+    const { defaults } = (window as any).__test;
+    const hit = defaults.search_bili_videos[1];
+    defaults.search_bili_videos = Array.from({ length: 100 }, (_, i) => ({
+      ...hit,
+      bvid: "BV" + String(i).padStart(10, "0"),
+      title: "第 " + (i + 1) + " 个",
+    }));
+  });
+  await click(page, "保存并搜索");
+  const items = page.locator(".daily-index>button");
+  await expect(items).toHaveCount(100);
+  await page.reload();
+  await expect(items).toHaveCount(100);
+  await page.evaluate(() => {
+    const { defaults } = (window as any).__test;
+    defaults.search_bili_videos.unshift({
+      ...defaults.search_bili_videos[1],
+      bvid: "BV0000000000",
+    });
+  });
+  await click(page, "刷新榜单");
+  await expect(items).toHaveCount(2);
+  const request = await page.evaluate(
+    () =>
+      (window as any).__test.requests.find(
+        (r: any) => r.cmd === "search_bili_videos",
+      ).args,
+  );
+  expect(request.limit).toBe(100);
+  expect(request.excludeBvids).toHaveLength(100);
+  expect(request.excludeBvids).toContain("BV0000000099");
+  await click(page, "刷新榜单");
+  await expect(page.getByText("暂无上榜视频")).toBeVisible();
+  await click(page, "全部视频");
+  await expect(items).toHaveCount(102);
+});
+
+test("全部视频按采集状态和本地日期筛选，可组合搜索、重置和切换分类", async ({
+  page,
+}) => {
+  await setup(page);
+  const previous = await page.evaluate(() => {
+    const day = new Date();
+    day.setDate(day.getDate() - 2);
+    day.setHours(23, 59, 59, 0);
+    (window as any).__test.defaults.search_bili_videos[1].publishedAt =
+      day.getTime() / 1000;
+    return [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join("-");
+  });
+  await page.getByLabel("发布时间").selectOption("168");
+  await search(page);
+  await click(page, "仅采集素材");
+  await click(page, "确定");
+  await expect(page.getByRole("button", { name: "重新采集" })).toBeVisible();
+  await click(page, "全部视频");
+  const items = page.locator(".daily-index>button");
+  const status = page.getByLabel("采集状态", { exact: true });
+  const start = page.getByLabel("开始日期");
+  const end = page.getByLabel("结束日期");
+  await expect(items).toHaveCount(2);
+  await status.selectOption({ label: "未采集" });
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("小模型的图像识别");
+  await status.selectOption({ label: "已采集" });
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("本地运行大模型的三种方法");
+  await end.fill(previous);
+  await expect(page.getByText("没有符合筛选条件的视频")).toBeVisible();
+  await page.getByLabel("时间类型").selectOption({ label: "发布时间" });
+  await start.fill(previous);
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("本地运行大模型的三种方法");
+  for (const width of [1320, 840, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    expect(
+      await page
+        .locator("main")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    if (process.env.FISHSHOW_SCREENSHOTS)
+      await page.screenshot({ path: `test-results/filters-${width}.png` });
+  }
+  await page.getByLabel("搜索视频").fill("图像");
+  await expect(items).toHaveCount(0);
+  await click(page, "清除筛选");
+  await expect(items).toHaveCount(2);
+  await expect(start).toHaveValue("");
+  await expect(end).toHaveValue("");
+  await expect(status).toHaveValue("all");
+  await click(page, "多选");
+  await page.getByLabel("全选筛选结果（2）").check();
+  await status.selectOption("pending");
+  await expect(page.getByText("已选 0 / 1")).toBeVisible();
+  await click(page, "每日精选");
+  await expect(status).toHaveCount(0);
+  await click(page, "全部视频");
+  await expect(status).toHaveValue("all");
+  await expect(page.getByText("已选 0 / 2")).toBeVisible();
+  await click(page, "取消多选");
+  await expect(items).toHaveCount(2);
+});
+
+test("只存分 P 链接算未采集，未知发布时间不匹配日期，同 BV 不再上榜", async ({
+  page,
+}) => {
+  await setup(page);
+  await click(page, "添加视频");
+  await page
+    .getByLabel(/B 站链接或 BV 号/)
+    .fill("https://www.bilibili.com/video/BV1xx411c7mD?p=2");
+  await page.getByLabel("视频标题").fill("单独保存的第二集");
+  await click(page, "保存素材");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("pending");
+  await expect(page.locator(".daily-index>button")).toContainText(
+    "单独保存的第二集",
+  );
+  await page.getByLabel("开始日期").fill("2000-01-01");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await page.getByLabel("时间类型").selectOption("published");
+  await expect(page.getByText("没有符合筛选条件的视频")).toBeVisible();
+  await click(page, "每日精选");
+  await page.getByLabel("订阅关键词").fill("AI");
+  await page.getByLabel("每天自动更新榜单").uncheck();
+  await click(page, "保存并搜索");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await expect(page.locator(".daily-index>button")).toContainText(
+    "小模型的图像识别",
+  );
+  await click(page, "全部视频");
+  await expect(page.locator(".daily-index>button")).toHaveCount(2);
+});
+
 test("仅搜索不发给模型，确认后带齐三种文字，生成图文可重开，无项目写入", async ({
   page,
 }) => {
@@ -98,6 +692,7 @@ test("仅搜索不发给模型，确认后带齐三种文字，生成图文可�
     await page.screenshot({ path: "test-results/onboard.png" });
   await search(page);
   expect(await count(page, "search_bili_videos")).toBe(2);
+  expect(await count(page, "filter_video_titles")).toBe(0);
   await expect(page.locator(".daily-index>button")).toHaveCount(2);
   await expect(page.locator(".daily-detail .daily-tag")).toHaveCount(2);
   expect(await count(page, "summarize_video")).toBe(0);
@@ -279,7 +874,8 @@ test("同一视频的总结、字幕、笔记和评论共用详情，切换筛�
   await activeVideo();
   await click(page, "总结");
   await expect(longSummary(page)).toContainText(long);
-  for (const scope of ["有笔记", "已总结", "全部视频", "每日精选"]) {
+  await click(page, "全部视频");
+  for (const scope of ["有笔记", "已总结", "全部", "每日精选"]) {
     await click(page, scope);
     await expect(rows).toHaveCount(
       scope === "已总结" || scope === "有笔记" ? 1 : 2,
@@ -402,6 +998,140 @@ test("未取得字幕时转录，AI 失败仍保存文字，重试免重复采�
     localPath: null,
   });
 });
+test("未配置模型时提示先配置，清空条件后仍可订阅", async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto("/");
+  await click(page, "视频来源");
+  await click(page, "关键词订阅");
+  const form = page.getByRole("region", { name: "每日精选订阅" });
+  await form.getByLabel("订阅关键词").fill("AI");
+  await form.getByLabel("每天自动更新榜单").uncheck();
+  await form.getByLabel("AI 标题筛选条件").fill("仅教程");
+  await click(page, "保存并搜索");
+  await expect(page.getByRole("alert")).toContainText("请先在「AI 设置」");
+  expect(await count(page, "search_bili_videos")).toBe(0);
+  await form.getByLabel("AI 标题筛选条件").fill("");
+  await click(page, "保存订阅");
+  await expect(page.getByRole("button", { name: "刷新榜单" })).toBeVisible();
+});
+
+test("视频来源按条件筛选去重后的标题，保存条件并允许清空", async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    (window as any).__test.defaults.filter_video_titles = [false, true];
+  });
+  await click(page, "视频来源");
+  await click(page, "关键词订阅");
+  const form = page.getByRole("region", { name: "每日精选订阅" });
+  const filter = form.getByLabel("AI 标题筛选条件");
+  const criteria = "只保留图像识别教程\n略过部署类视频";
+  await form.getByLabel("订阅关键词").fill("AI，大模型");
+  await form.getByLabel("每天自动更新榜单").uncheck();
+  await filter.fill(criteria);
+  await click(page, "保存并搜索");
+  await expect(form).toContainText("AI 筛选保留 1 条，略过 1 条");
+  await expect(page.getByLabel("选择视频 小模型的图像识别")).toBeVisible();
+  await expect(
+    page.getByLabel("选择视频 本地运行大模型的三种方法"),
+  ).toHaveCount(0);
+  expect(await count(page, "filter_video_titles")).toBe(1);
+  expect(await count(page, "read_bili_subtitles")).toBe(0);
+  expect(await count(page, "summarize_video")).toBe(0);
+  const sent = await page.evaluate(
+    () =>
+      (window as any).__test.requests.find(
+        (r: any) => r.cmd === "filter_video_titles",
+      ).args,
+  );
+  expect(sent).toEqual({
+    criteria,
+    titles: ["本地运行大模型的三种方法", "小模型的图像识别"],
+    expectedRevision: 1,
+  });
+  await page.reload();
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await click(page, "视频来源");
+  await click(page, "关键词订阅");
+  await expect(filter).toHaveValue(criteria);
+  await filter.fill("   ");
+  await click(page, "保存并搜索");
+  await expect(
+    page.getByLabel("选择视频 本地运行大模型的三种方法"),
+  ).toBeVisible();
+  expect(await count(page, "filter_video_titles")).toBe(0);
+});
+
+test("筛选未完成时保留上次榜单，模型变更后不向新服务发送标题", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.evaluate(() => {
+    (window as any).__test.defaults.filter_video_titles = [true, false];
+  });
+  await page.getByLabel("AI 标题筛选条件").fill("只看本地部署");
+  await search(page);
+  await click(page, "收藏视频");
+  await expect(page.getByRole("button", { name: "取消收藏" })).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).__test.defaults.filter_video_titles = [];
+  });
+  await click(page, "刷新榜单");
+  await expect(page.getByRole("alert")).toContainText("筛选结果不完整");
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).__test.requests
+          .filter((r: any) => r.cmd === "filter_video_titles")
+          .at(-1).args.titles,
+    ),
+  ).toEqual(["小模型的图像识别"]);
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await page.evaluate(() => {
+    (window as any).__test.defaults.filter_video_titles = [false];
+  });
+  await click(page, "刷新榜单");
+  await expect(page.getByText("AI 筛选保留 0 条，略过 1 条")).toBeVisible();
+  await expect(page.getByText("暂无上榜视频")).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).__test.ai.revision++;
+  });
+  await click(page, "刷新榜单");
+  await expect(page.getByRole("alert")).toContainText("AI 服务已变更");
+  expect(await count(page, "filter_video_titles")).toBe(3);
+  await click(page, "本地收藏");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+});
+
+test("每日补查只采集和总结筛选通过的标题", async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    const { defaults } = (window as any).__test;
+    const kept = defaults.search_bili_videos[0];
+    defaults.filter_video_titles = [false, true];
+    defaults.read_bili_subtitles.title = kept.title;
+    defaults.read_bili_subtitles.sourceUrl =
+      "https://www.bilibili.com/video/" + kept.bvid;
+  });
+  await page.getByLabel("订阅关键词").fill("AI");
+  await page.getByLabel("AI 标题筛选条件").fill("只看图像识别的内容");
+  await page.getByLabel("本地时间").selectOption("0");
+  await page
+    .getByRole("combobox", { name: "自动总结", exact: true })
+    .selectOption("2");
+  await page.getByLabel(/我有权读取这些视频/).check();
+  await click(page, "保存订阅");
+  await expect(page.locator(".daily-short")).toBeVisible();
+  expect(await count(page, "filter_video_titles")).toBe(1);
+  expect(await count(page, "read_bili_subtitles")).toBe(1);
+  expect(await count(page, "summarize_video")).toBe(1);
+  await expect(page.locator(".daily-detail > header h2")).toHaveText(
+    "小模型的图像识别",
+  );
+  await page.reload();
+  await expect(page.locator(".daily-short")).toBeVisible();
+  expect(await count(page, "filter_video_titles")).toBe(0);
+});
+
 test("每日补查限制自动总结条数，重载和手动刷新均不重复调用模型", async ({
   page,
 }) => {
@@ -416,7 +1146,6 @@ test("每日补查限制自动总结条数，重载和手动刷新均不重复�
   await expect(page.locator(".daily-short")).toBeVisible();
   expect(await count(page, "summarize_video")).toBe(1);
   await page.reload();
-  await click(page, "每日精选");
   await expect(page.getByLabel("订阅关键词")).toHaveCount(0);
   await expect(page.locator(".daily-short")).toBeVisible();
   await click(page, "刷新榜单");
@@ -504,10 +1233,11 @@ test("将已有字幕保存为笔记，来回打开保留修改且不重采集�
   await openNotes(page);
   await expect(detail.getByRole("button", { name: "编辑笔记" })).toBeVisible();
   await expect(page.locator(".daily-index>button")).toHaveCount(2);
+  await click(page, "全部视频");
   await click(page, "有笔记");
   await expect(page.locator(".daily-index>button")).toHaveCount(1);
   await expect(detail.locator(":scope > header h2")).toHaveText(title);
-  await click(page, "全部视频");
+  await click(page, "全部");
   await expect(page.locator(".daily-index>button")).toHaveCount(2);
   await page.getByLabel("搜索视频", { exact: true }).fill(title);
   await expect(page.locator(".daily-index>button")).toHaveCount(1);
@@ -578,11 +1308,20 @@ test("每日精选尚无字幕的视频可以直接手写笔记，保留原榜�
   ])
     expect(await count(page, command)).toBe(0);
   await page.reload();
+  await click(page, "全部视频");
   await click(page, "有笔记");
   await expect(page.locator(".daily-index>button")).toHaveCount(1);
   await openNotes(page);
   await expect(page.locator(".daily-detail .reading-summary")).toHaveText(memo);
-  await click(page, "全部视频");
+  await page.getByLabel("采集状态", { exact: true }).selectOption("collected");
+  await expect(page.getByText("没有符合筛选条件的视频")).toBeVisible();
+  await page.getByLabel("采集状态", { exact: true }).selectOption("pending");
+  await expect(page.locator(".daily-index>button")).toHaveCount(1);
+  await click(page, "清除筛选");
+  await expect(
+    page.getByRole("button", { name: "有笔记", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await click(page, "全部");
   await expect(page.locator(".daily-index>button")).toHaveCount(2);
   expect(await count(page, "read_bili_subtitles")).toBe(0);
   expect(await count(page, "video_media")).toBe(0);

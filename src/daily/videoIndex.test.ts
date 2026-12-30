@@ -9,7 +9,13 @@ import { blank, emptyMaterials, locator, type Video } from "./domain";
 import { linkLocalNote, snapshot, startDailyMonitor } from "./engine";
 import { findVideoNote, openVideoNote } from "./notes";
 import { persist, readLibrary, readMaterials } from "./storage";
-import { deletionKeys, ensureVideo, videoRows } from "./videoIndex";
+import {
+  collectionStatus,
+  batchTargets,
+  deletionKeys,
+  ensureVideo,
+  videoRows,
+} from "./videoIndex";
 
 vi.mock("../reading", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reading")>()),
@@ -118,6 +124,60 @@ it("indexes BV parts without mutating or loading data, retaining edits and every
     expect(fn).not.toHaveBeenCalled();
 });
 
+it("uses original subtitles and actual material status independently of notes", () => {
+  const shelf = [{ ...note("manual"), created: 50 }, note("captions")];
+  const rows = videoRows([], shelf, new Set(["captions"]));
+  expect(rows.map((row) => row.video.seen)).toEqual([50, 200]);
+  expect(rows.map(collectionStatus)).toEqual([false, true]);
+  const legacy = { ...video, hasData: true };
+  expect(collectionStatus(videoRows([legacy], [])[0])).toBeUndefined();
+  expect(
+    collectionStatus(videoRows([{ ...legacy, collected: false }], [])[0]),
+  ).toBe(false);
+  expect(readTranscript).not.toHaveBeenCalled();
+});
+
+it("collects each distinct selected BV part once and excludes local, mismatched and collected entries", () => {
+  const part2 = { ...video, ...locator(url + "?p=2") };
+  const rows = videoRows(
+    [
+      video,
+      part2,
+      { ...video, id: "local", url: "", bvid: "" },
+      { ...video, id: "BV1xx411c7mE", url },
+      { ...video, ...locator(url + "?p=3"), collected: true },
+    ],
+    [note("a", url), note("b", url + "?p=1"), note("c", url + "?p=4")],
+    new Set(["c"]),
+  );
+  expect(batchTargets(rows, "collect").map((row) => row.video.id)).toEqual([
+    bv,
+    part2.id,
+  ]);
+  expect(
+    batchTargets([rows[1], rows[0]], "collect").map((row) => row.video.id),
+  ).toEqual([part2.id, bv]);
+  expect(batchTargets(rows, "summarize").map((row) => row.video.id)).toEqual([
+    bv,
+    part2.id,
+    bv + "?p=3",
+    bv + "?p=4",
+  ]);
+});
+
+it("summarizes local text and note transcripts but skips completed summaries and empty notes", () => {
+  const local = { ...video, id: "local", url: "", bvid: "", collected: true };
+  const rows = videoRows(
+    [local, { ...video, short: "已有总结" }],
+    [note("manual"), note("captions")],
+    new Set(["captions"]),
+  );
+  expect(batchTargets(rows, "summarize").map((row) => row.video.id)).toEqual([
+    "local",
+    "note:captions",
+  ]);
+});
+
 it("deletes only the selected stored keys, even for two notes on the same part", () => {
   const primary = note("first", url, "bili");
   const other = note("second", url + "?p=1&t=2", "local");
@@ -202,7 +262,12 @@ it("copies the selected secondary note's transcript only on request, using a sta
   vi.mocked(readTranscript).mockResolvedValue("原始字幕\n第二句");
   const row = videoRows([], shelf)[1];
   const saved = await ensureVideo(row);
-  expect(saved).toEqual({ ...row.video, hasData: true, revision: 1 });
+  expect(saved).toEqual({
+    ...row.video,
+    hasData: true,
+    collected: true,
+    revision: 1,
+  });
   expect(readTranscript).toHaveBeenCalledWith("second");
   expect(persist).toHaveBeenCalledWith(
     { ...blank, videos: [saved] },
@@ -259,7 +324,7 @@ it("fills missing text on the newest revision and keeps digest, media and commen
   vi.mocked(readTranscript).mockResolvedValue("补录字幕");
   const row = videoRows([video], shelf)[0];
   const saved = await ensureVideo(row);
-  expect(saved).toEqual({ ...latest, revision: 8 });
+  expect(saved).toEqual({ ...latest, collected: true, revision: 8 });
   expect(persist).toHaveBeenCalledWith({ ...blank, videos: [saved] }, bv, {
     ...old,
     transcript: "补录字幕",

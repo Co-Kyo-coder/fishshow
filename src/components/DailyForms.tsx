@@ -41,6 +41,8 @@ export function Subscriptions({
 }) {
   const id = useId();
   const [words, setWords] = useState(prefs.keywords.join("，"));
+  const [criteria, setCriteria] = useState(prefs.titleFilter ?? "");
+  const titleFilter = criteria.trim();
   const [daily, setDaily] = useState(prefs.daily || !prefs.keywords.length);
   const [hour, setHour] = useState(prefs.hour);
   const [count, setCount] = useState(prefs.autoCount);
@@ -62,6 +64,10 @@ export function Subscriptions({
     try {
       setError("");
       const autoCount = daily ? count : 0;
+      if (titleFilter && (!ai?.configured || ai.revision === undefined))
+        throw Error(
+          "请先在「AI 设置」中保存可用的模型，或清空 AI 标题筛选条件。",
+        );
       if (
         autoCount &&
         (!ai?.configured || ai.revision === undefined || !data.has("rights"))
@@ -73,10 +79,11 @@ export function Subscriptions({
           hours: Number(data.get("hours")),
           limit: Number(data.get("limit")),
           minViews: Number(data.get("minViews")),
+          titleFilter: titleFilter || undefined,
           daily,
           hour: daily ? hour : prefs.hour,
           autoCount,
-          aiRevision: autoCount ? ai?.revision : undefined,
+          aiRevision: autoCount || titleFilter ? ai?.revision : undefined,
         },
         fetch,
       );
@@ -141,7 +148,7 @@ export function Subscriptions({
           <label>
             每词最多
             <select name="limit" defaultValue={prefs.limit}>
-              {[3, 5, 10, 20].map((n) => (
+              {[3, 5, 10, 20, 30, 50, 100].map((n) => (
                 <option key={n} value={n}>
                   {n} 条
                 </option>
@@ -159,6 +166,26 @@ export function Subscriptions({
               defaultValue={prefs.minViews}
             />
           </label>
+        </div>
+        <p>跳过库里已有的 BV 号。去重和筛选后，实际数量可能少于上限。</p>
+        <div className="title-filter">
+          <label htmlFor={id + "-title-filter"}>AI 标题筛选条件</label>
+          <textarea
+            id={id + "-title-filter"}
+            aria-describedby={id + "-filter-help"}
+            rows={3}
+            maxLength={1000}
+            placeholder="例如，只看有具体步骤的本地部署教程，跳过新闻、广告和课程推广。"
+            value={criteria}
+            onChange={(event) => setCriteria(event.target.value)}
+          />
+          <p id={id + "-filter-help"}>
+            {!ai?.configured || ai.revision === undefined
+              ? "选填。使用前请先在「AI 设置」中保存模型，留空即可跳过筛选。"
+              : titleFilter
+                ? `适用于所有关键词。${daily ? "手动和定时刷新" : "手动刷新"}时，仅将条件和候选标题发给 ${ai.model}（${ai.endpoint}），可能产生费用。`
+                : "选填，适用于所有关键词。留空时不调用 AI 筛选。"}
+          </p>
         </div>
         <div className="daily-schedule">
           <label className="daily-checkbox">
@@ -202,7 +229,9 @@ export function Subscriptions({
                   </select>
                 </label>
               </div>
-              <p>错过更新时间，应用会在当天启动时补查。手动刷新只更新榜单。</p>
+              <p>
+                错过更新时间，应用会在当天启动时补查。手动刷新不会自动总结。
+              </p>
               {count > 0 && (
                 <div className="auto-info">
                   {!ai?.configured ? (

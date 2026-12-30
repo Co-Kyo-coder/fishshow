@@ -1,11 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bookmark, ListChecks, Trash2, Video as VideoIcon } from "lucide-react";
+import {
+  Bookmark,
+  ListChecks,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Video as VideoIcon,
+} from "lucide-react";
+import { desktop } from "../api";
 import { displayedSource } from "../reading";
 import { readableCount, type Video } from "../daily/domain";
 import { dismissError, snapshot } from "../daily/engine";
 import { readMaterials } from "../daily/storage";
-import { partLabel, removeVideos, type VideoRow } from "../daily/videoIndex";
+import {
+  collectionStatus,
+  batchTargets,
+  processSelected,
+  partLabel,
+  removeVideos,
+  type VideoRow,
+} from "../daily/videoIndex";
 import { Modal } from "./common";
+import type { Ask } from "./DailyDetail";
+import type { AISettings } from "./SubtitleAISettings";
 
 function Cover({ video }: { video: Video }) {
   const host = useRef<HTMLSpanElement>(null);
@@ -77,6 +94,7 @@ function Cover({ video }: { video: Video }) {
 
 function VideoLabel({ row, rank }: { row: VideoRow; rank?: number }) {
   const { video: v, note } = row;
+  const collected = collectionStatus(row);
   return (
     <>
       <Cover key={v.revision} video={v} />
@@ -95,7 +113,12 @@ function VideoLabel({ row, rank }: { row: VideoRow; rank?: number }) {
           {v.saved && <Bookmark size={12} fill="currentColor" />}
           {[
             v.short ? "已总结" : null,
-            note ? "有笔记" : v.hasData ? "已添加" : "待采集",
+            collected === undefined
+              ? "已添加"
+              : collected
+                ? "已采集"
+                : "未采集",
+            note ? "有笔记" : null,
             note?.item.tools.length ? note.item.tools.length + " 个工具" : null,
             ...v.keywords,
           ]
@@ -183,6 +206,9 @@ type ListProps = {
   currentId: string;
   ranked: boolean;
   filter: string | null;
+  confirmBatch?: Ask;
+  ai?: AISettings;
+  configure: () => void;
   busy: boolean;
   select: (video: Video, button: HTMLButtonElement) => void;
   onRemoved: (rows: VideoRow[]) => void;
@@ -193,6 +219,9 @@ export function VideoList({
   currentId,
   ranked,
   filter,
+  confirmBatch,
+  ai,
+  configure,
   busy,
   select,
   onRemoved,
@@ -212,6 +241,48 @@ export function VideoList({
     ? rows.flatMap((row) => selection.get(row.video.id) ?? [])
     : [];
   const all = chosen.length === rows.length;
+  const targets = confirmBatch ? batchTargets(chosen, "collect").length : 0;
+  const summaries = confirmBatch ? batchTargets(chosen, "summarize") : [];
+  async function startCollection() {
+    if (!targets || busy || !confirmBatch) return;
+    const ok = await confirmBatch(
+      `已选 ${chosen.length} 条，预计采集 ${targets} 条。将跳过已有素材、重复分 P 和没有可用 B 站链接的条目。请确认你有权读取这些视频。将依次获取简介、评论、字幕和画面，缺字幕时尝试本地转录，不会调用 AI 总结。`,
+    );
+    if (!ok) return;
+    setSelection(null);
+    void processSelected(chosen, { kind: "collect" });
+  }
+  async function startSummary() {
+    if (!summaries.length || busy || !confirmBatch) return;
+    if (!ai?.configured || ai.revision === undefined) {
+      if (
+        await confirmBatch(
+          "批量总结需要先设置 AI 模型。现在打开「AI 设置」吗？",
+        )
+      )
+        configure();
+      return;
+    }
+    const count = summaries.length;
+    const fetchMissing = summaries.some(
+      (row) => row.video.url && !collectionStatus(row),
+    );
+    const ok = await confirmBatch(
+      `已选 ${chosen.length} 条，预计总结 ${count} 条。已有总结和重复分 P 会跳过。` +
+        (fetchMissing
+          ? "请确认你有权读取这些视频。缺少素材的 B 站视频会先采集，缺字幕时尝试本地转录。"
+          : "") +
+        `将把标题、字幕或转录、简介和评论发给 ${ai.model}（${ai.endpoint}）。` +
+        `每条最多 7 次模型请求${count > 1 ? `，合计最多 ${count * 7} 次` : ""}，可能产生费用。继续吗？`,
+    );
+    if (!ok) return;
+    setSelection(null);
+    void processSelected(chosen, {
+      kind: "summarize",
+      revision: ai.revision,
+      fetchMissing,
+    });
+  }
   return (
     <div className="daily-index card" aria-label="视频列表">
       <div className="video-list-controls">
@@ -241,14 +312,39 @@ export function VideoList({
             <button className="text-link" onClick={() => setSelection(null)}>
               取消多选
             </button>
-            <button
-              className="button small danger-text"
-              disabled={busy || !chosen.length}
-              onClick={() => setReview(chosen)}
-            >
-              <Trash2 size={15} />
-              删除所选
-            </button>
+            <div className="video-list-actions">
+              {confirmBatch && (
+                <>
+                  <button
+                    className="button primary small"
+                    disabled={!desktop || busy || !targets}
+                    onClick={() => void startCollection()}
+                  >
+                    <RefreshCw size={15} />
+                    批量采集
+                  </button>
+                  <button
+                    className="button primary small"
+                    disabled={!desktop || busy || !summaries.length}
+                    onClick={() => void startSummary()}
+                  >
+                    <Sparkles size={15} />
+                    批量总结
+                  </button>
+                </>
+              )}
+              <button
+                className="button small danger-text"
+                disabled={busy || !chosen.length}
+                onClick={() => setReview(chosen)}
+              >
+                <Trash2 size={15} />
+                删除所选
+              </button>
+            </div>
+            {confirmBatch && chosen.length > 0 && !summaries.length && (
+              <small>所选视频已有总结，或缺少素材和可用的 B 站链接。</small>
+            )}
           </>
         ) : (
           <>

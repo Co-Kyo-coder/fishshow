@@ -94,6 +94,127 @@ async function checkTranscriptionDialog(page: Page, dialog: Locator) {
   if (initial) await page.setViewportSize(initial);
 }
 
+test("每日精选就地提示补全，检查不触发下载且保留订阅草稿", async ({ page }) => {
+  await page.evaluate(() => {
+    const t = (window as any).__test;
+    t.defaults.install_media_tools = t.defaults.video_media_status;
+    t.defaults.video_media_status = {
+      ffmpeg: false,
+      whisper: false,
+      models: [],
+    };
+  });
+  await page.getByRole("button", { name: "每日精选" }).click();
+  const words = page.getByLabel("订阅关键词");
+  await words.fill("木工教程");
+  await page.getByRole("button", { name: "检查转录工具" }).click();
+  const dialog = page.getByRole("dialog", { name: "本地语音转录" });
+  await expect(dialog.getByText("请补全本地转录组件")).toBeVisible();
+  await expect(dialog.getByText("缺少", { exact: true })).toHaveCount(4);
+  await expect(page.getByLabel("模型名称")).toHaveCount(0);
+  for (const [width, height] of [
+    [1320, 860],
+    [840, 600],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    if (process.env.FISHSHOW_SCREENSHOTS)
+      await dialog.screenshot({ path: `test-results/tools-${width}.png` });
+  }
+  const installs = () =>
+    page.evaluate(
+      () =>
+        (window as any).__test.requests.filter(
+          (r: any) => r.cmd === "install_media_tools",
+        ).length,
+    );
+  expect(await installs()).toBe(0);
+  await dialog.getByRole("button", { name: /下载并补全.*277 MB/ }).click();
+  await expect(dialog.getByText("本地转录已就绪")).toBeVisible();
+  await expect(dialog.getByText("Whisper Turbo · 多语言")).toBeVisible();
+  expect(await installs()).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(words).toHaveValue("木工教程");
+  await expect(
+    page.getByRole("button", { name: "本地转录已就绪" }),
+  ).toBeVisible();
+});
+
+test("转录本地文件时可直接补全，失败后可重试并继续选文件", async ({ page }) => {
+  await addVideo(page, original);
+  await openSourcesTab(page);
+  await page.evaluate(() => {
+    const t = (window as any).__test;
+    t.defaults.install_media_tools = t.defaults.video_media_status;
+    t.defaults.video_media_status = {
+      ffmpeg: false,
+      encoder: true,
+      probe: false,
+      whisper: true,
+      models: ["base"],
+    };
+    t.failures.install_media_tools = "网络连接失败，请重试。";
+  });
+  await page.getByRole("button", { name: "转录本地文件" }).click();
+  const dialog = page.getByRole("dialog", { name: "本地转录" });
+  await expect(dialog.getByText("缺少", { exact: true })).toHaveCount(1);
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: "ffprobe" }),
+  ).toContainText("缺少");
+  await expect(
+    dialog.getByRole("button", { name: "选择本地文件" }),
+  ).toHaveCount(0);
+  const download = dialog.getByRole("button", { name: /下载并补全.*119 MB/ });
+  await download.click();
+  await expect(dialog.getByRole("alert")).toContainText("网络连接失败");
+  await page.evaluate(() => {
+    delete (window as any).__test.failures.install_media_tools;
+  });
+  await download.click();
+  await expect(
+    dialog.getByRole("button", { name: "选择本地文件" }),
+  ).toBeVisible();
+  await expect(dialog.getByLabel("转录模型")).toHaveValue("turbo");
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+  expect(await mediaRequests(page)).toEqual([]);
+});
+
+test("只缺模型时仍可直接获取站内字幕", async ({ page }) => {
+  await addVideo(page, "");
+  await openSourcesTab(page);
+  await page.evaluate(
+    ({ title, url, original }) => {
+      const { defaults } = (window as any).__test;
+      defaults.video_media_status = {
+        ffmpeg: true,
+        whisper: false,
+        whisperCli: true,
+        models: [],
+      };
+      defaults.read_bili_subtitles = {
+        title,
+        sourceUrl: url,
+        transcript: original,
+      };
+    },
+    { title, url, original },
+  );
+  await page.getByRole("button", { name: "获取字幕", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "获取字幕" });
+  await expect(
+    dialog.getByRole("button", { name: /下载并补全.*148 MB/ }),
+  ).toBeVisible();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "开始获取" }).click();
+  await expect(transcriptText(page)).toHaveText(original);
+  expect(await mediaRequests(page)).toEqual([
+    expect.objectContaining({ cmd: "read_bili_subtitles" }),
+  ]);
+});
+
 test("已有字幕时可补充转录本地文件，对照原文不改写当前版本", async ({
   page,
 }) => {
@@ -145,6 +266,7 @@ test("已有字幕时可补充转录本地文件，对照原文不改写当前�
     },
   ]);
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await openSourcesTab(page);
   await expect(version).toHaveValue("current");
   await expect(text).toHaveText(transcript);
@@ -189,6 +311,7 @@ test("重新获取绕过旧笔记的字幕缓存，保留笔记并能恢复原�
   };
   expect(await mediaRequests(page)).toEqual([request, request]);
   await page.reload();
+  await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await openSourcesTab(page);
   await expect(text).toHaveText(transcript);
   await detail.getByLabel("字幕版本").selectOption("0");
