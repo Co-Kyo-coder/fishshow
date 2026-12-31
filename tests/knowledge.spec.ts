@@ -51,7 +51,8 @@ test("视频知识库首次打开和重载都默认选中每日精选，各分�
   await expect(tabs).toHaveText(["每日精选", "全部视频", "本地收藏"]);
   const categories = page.getByRole("group", { name: "全部视频子分类" });
   await expect(categories).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "有工具线索" })).toBeVisible();
+  const toolFilter = page.getByRole("button", { name: "有工具线索" });
+  await expect(toolFilter).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "全部视频", exact: true }),
   ).toHaveAttribute("aria-pressed", "false");
@@ -65,6 +66,7 @@ test("视频知识库首次打开和重载都默认选中每日精选，各分�
   await expect(page.getByLabel("搜索视频", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "全部视频", exact: true }).click();
   await expect(tabs.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(toolFilter).toHaveCount(0);
   await expect(categories.getByRole("button")).toHaveText([
     "全部",
     "已总结",
@@ -76,6 +78,7 @@ test("视频知识库首次打开和重载都默认选中每日精选，各分�
   await expect(page.getByText("还没有生成总结")).toBeVisible();
   await tabs.last().click();
   await expect(categories).toHaveCount(0);
+  await expect(toolFilter).toHaveCount(0);
   await expect(page.getByLabel("订阅关键词")).toHaveCount(0);
   await expect(page.getByLabel("搜索视频", { exact: true })).toHaveCount(1);
   await page.reload();
@@ -195,6 +198,7 @@ test("显式导入旧库摘要后可在独立知识库中打开", async ({ page 
   await expect(page.getByRole("button", { name: "用于项目" })).toHaveCount(0);
   await page.reload();
   await page.getByRole("button", { name: "全部视频", exact: true }).click();
+  await page.getByLabel("搜索视频", { exact: true }).fill("tiled 地图编辑器");
   await rows(page).filter({ hasText: "历史工具笔记" }).click();
   await expect(notesToggle(page)).toHaveAttribute("aria-expanded", "false");
   await openNotes(page);
@@ -421,12 +425,13 @@ test("恢复旧笔记后可按知识点查找，重复备份不会产生第二�
     .poll(() => page.evaluate(() => (window as any).__exported))
     .toEqual(backup);
   await page.getByRole("button", { name: "全部视频", exact: true }).click();
-  await page.getByLabel("搜索视频", { exact: true }).fill("边缘标签");
+  const search = page.getByLabel("搜索视频", { exact: true });
+  await search.fill("边缘标签");
   const entry = rows(page).filter({ hasText: "旧版地图笔记" });
   await expect(entry).toHaveCount(1);
-  await page.getByRole("button", { name: "有工具线索" }).click();
+  await search.fill("边缘标签 地图编辑器");
   await expect(entry).toHaveCount(0);
-  await page.getByRole("button", { name: "有工具线索", exact: true }).click();
+  await search.fill("边缘标签");
   await expect(entry).toHaveCount(1);
   await page.getByRole("button", { name: "有笔记", exact: true }).click();
   await entry.click();
@@ -484,7 +489,7 @@ test("视频工具经确认登记，目录保留来源且笔记重新打开后�
   await dialog.getByRole("button", { name: "确认登记" }).click();
   await expect(page.getByRole("button", { name: "已登记" })).toBeDisabled();
   await expect(rows(page).filter({ hasText: title })).toBeVisible();
-  await page.getByRole("button", { name: "有工具线索", exact: true }).click();
+  await page.getByLabel("搜索视频", { exact: true }).fill("Tiled");
   await expect(rows(page)).toHaveCount(1);
   await captureLibrary(page, "shelf");
   await page.getByRole("button", { name: "工具目录" }).click();

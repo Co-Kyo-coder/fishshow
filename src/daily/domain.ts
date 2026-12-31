@@ -1,3 +1,5 @@
+import { normalizeTags } from "./tags";
+
 export interface Preferences {
   keywords: string[];
   hours: number;
@@ -13,6 +15,7 @@ export interface Preferences {
 
 export type Hit = {
   bvid: string;
+  tags?: string[];
   title: string;
   author: string;
   views: number;
@@ -22,6 +25,7 @@ export type Hit = {
 };
 export type Video = Hit & {
   id: string;
+  customTags?: string[];
   url: string;
   reference?: string;
   // Local imports have no BV/part URL to match against the note library.
@@ -48,6 +52,7 @@ export type TranscriptVersion = {
   source: "" | "字幕" | "本地转录" | "内嵌字幕" | "手动导入";
 };
 export type Materials = TranscriptVersion & {
+  recognition?: import("./recognition").Recognition;
   description: string;
   manualDescription?: string;
   comments: {
@@ -102,7 +107,8 @@ export function hasVideoSources(materials: Materials) {
     materials.transcript.trim() ||
     materials.description.trim() ||
     materials.comments.length ||
-    materials.frames.length
+    materials.frames.length ||
+    materials.recognition?.items.length
   );
 }
 export function parseKeywords(input: string) {
@@ -231,10 +237,13 @@ export function rankCandidates(
       const old = found.get(hit.bvid);
       if (old) {
         old.keywords.push(keyword);
+        if (hit.tags?.length)
+          old.tags = normalizeTags([...(old.tags ?? []), ...hit.tags]);
         old.views = Math.max(hit.views, old.views);
       } else
         found.set(hit.bvid, {
           ...hit,
+          tags: normalizeTags(hit.tags),
           ...locator(hit.bvid),
           keywords: [keyword],
           seen: now,
@@ -251,7 +260,10 @@ export function applyRanking(db: Library, top: Video[], now: number) {
   const history = db.videos.filter(
     (v) =>
       !found.has(v.id) &&
-      (v.hasData || v.saved || now - v.seen < 14 * 86400000),
+      (v.hasData ||
+        v.saved ||
+        v.customTags?.length ||
+        now - v.seen < 14 * 86400000),
   );
   return {
     videos: [...top, ...history],

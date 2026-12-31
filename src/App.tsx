@@ -29,7 +29,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { api, desktop } from "./api";
+import { api, desktop, type ProjectListing } from "./api";
 import { recordSnapshot } from "./editorHistory";
 import { useBiliMonitor } from "./useBiliMonitor";
 import { useSourceRead } from "./sourceReadQueue";
@@ -51,10 +51,12 @@ import { VideoLibrary } from "./components/VideoLibrary";
 import { ProjectPortfolio } from "./components/ProjectPortfolio";
 import { ProjectRecords } from "./components/ProjectDesk";
 import { ProjectOverview } from "./components/ProjectOverview";
+import { DocumentSkill } from "./components/DocumentSkill";
 import { LegacyWorkspaceImport } from "./components/LegacyWorkspaceImport";
 
 type View = "home" | "overview" | "files" | "file" | "reading";
 type Confirm = { message: string; resolve: (answer: boolean) => void };
+const emptyListing: ProjectListing = { paths: [], legacy: false };
 
 function ProjectFiles({
   paths,
@@ -172,7 +174,7 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>({ projects: [] });
   const [settingsLoading, setSettingsLoading] = useState(desktop);
   const [project, setProject] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [{ paths, legacy }, setListing] = useState(emptyListing);
   const [docs, setDocs] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState("");
   const [view, setView] = useState<View>(() => {
@@ -196,9 +198,9 @@ export default function App() {
     null,
   );
   const [confirm, setConfirm] = useState<Confirm | null>(null);
-  const [modal, setModal] = useState<"plan" | "module" | "records" | null>(
-    null,
-  );
+  const [modal, setModal] = useState<
+    "plan" | "module" | "records" | "skill" | null
+  >(null);
   const selected = useRef("");
   const openedFile = useRef("");
   const generation = useRef(0);
@@ -222,18 +224,22 @@ export default function App() {
   const refresh = useCallback(async () => {
     if (!selected.current) return;
     const token = ++generation.current;
-    let names: string[] | undefined;
+    let listing: ProjectListing | undefined;
     try {
-      names = await api.files();
-      const next = await loadWorkspace(names, api.read, openedFile.current);
+      listing = await api.files();
+      const next = await loadWorkspace(
+        listing.paths,
+        api.read,
+        openedFile.current,
+      );
       if (token !== generation.current) return;
-      setPaths(names);
+      setListing(listing);
       setDocs(next);
       setLoadError("");
     } catch (reason) {
       if (token !== generation.current) return;
       // Keep the file browser available so an inconsistent index can be repaired.
-      if (names) setPaths(names);
+      if (listing) setListing(listing);
       setLoadError(String(reason));
       throw reason;
     }
@@ -286,7 +292,15 @@ export default function App() {
         if (e.payload !== selected.current) return;
         clearTimeout(timeout);
         timeout = setTimeout(() => {
-          void refresh().catch(report);
+          void refresh().catch((reason) => {
+            // A write can trigger a second refresh with the same index warning.
+            const text = String(reason);
+            setNotice((current) =>
+              current?.error && current.text.includes(text)
+                ? current
+                : { error: true, text },
+            );
+          });
         }, 300);
       }),
     );
@@ -375,7 +389,7 @@ export default function App() {
       } catch {
         /* Recent projects are optional. */
       }
-      setPaths([]);
+      setListing(emptyListing);
       setDocs({});
       setLoadError("");
       show("overview");
@@ -408,6 +422,44 @@ export default function App() {
           : "管理文件已齐全。",
       });
     });
+  const refreshAfterChange = async (text: string, warning?: string | null) => {
+    const warnings = warning ? [warning] : [];
+    await refresh().catch((reason) => warnings.push(`刷新失败，${reason}`));
+    setNotice({
+      error: warnings.length > 0,
+      text: [text, ...warnings].join("\n"),
+    });
+  };
+  const upgrade = () =>
+    run(async () => {
+      const confirmed = await ask(
+        `升级项目「${projectName(project)}」？请先停止在旧版 ShowU 中编辑此项目。\n\n` +
+          "将 .showu 复制到 .fishshow 并补全管理文件。原 .showu 会保留为备份。升级后只使用 .fishshow，两个目录不会同步。\n\n" +
+          "更新根目录 AGENTS.md 和 CLAUDE.md 中的相关路径，并在 AGENTS.md 登记文档优化技能。改动前会把原文件备份到 .fishshow/upgrade-backup/。若缺少 AGENTS.md，将新建一份。",
+      );
+      if (!confirmed || selected.current !== project) return;
+      const { copied, warning } = await api.upgrade(project);
+      setListing(emptyListing);
+      await refreshAfterChange(
+        `已升级到 FishShow。已复制 ${copied} 个文件到 .fishshow，原 .showu 已保留。`,
+        warning,
+      );
+    });
+  // A broken index may be exactly why a project needs the optimizer.
+  const canInstallSkill =
+    paths.includes("plans.md") && paths.includes("config.json");
+  const installDocumentSkill = () =>
+    run(async () => {
+      if (selected.current !== project || !canInstallSkill) return;
+      const { created, registered } = await api.installDocumentSkill(project);
+      const status = created ? "已安装文档优化技能。" : "文档优化技能已就绪。";
+      await refreshAfterChange(
+        status +
+          (registered
+            ? "已在 AGENTS.md 登记触发语。"
+            : "AGENTS.md 已有触发语，无需重复登记。"),
+      );
+    });
   const remove = async () => {
     if (!(await ask("从 FishShow 项目列表移除此项目？磁盘上的文件会保留。")))
       return;
@@ -418,7 +470,7 @@ export default function App() {
       setProject("");
       show("home");
       setDocs({});
-      setPaths([]);
+      setListing(emptyListing);
       setSettings(await api.settings());
     });
   };
@@ -644,6 +696,20 @@ export default function App() {
                 add={add}
               />
             )}
+            {view === "overview" && legacy && (
+              <div className="notice button-row">
+                <span>
+                  此项目正在使用旧版 .showu 目录。升级后将保留原目录。
+                </span>
+                <button
+                  className="button small"
+                  onClick={upgrade}
+                  disabled={busy}
+                >
+                  升级到 FishShow
+                </button>
+              </div>
+            )}
             {view === "reading" && (
               <VideoLibrary key={libraryKey} onDirty={setDirty} ask={ask} />
             )}
@@ -663,6 +729,13 @@ export default function App() {
                     >
                       <RefreshCw size={15} />
                       重新读取
+                    </button>
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => setModal("skill")}
+                    >
+                      文档优化技能
                     </button>
                     {paths.length > 0 && (
                       <button
@@ -699,6 +772,7 @@ export default function App() {
                   plans={plans}
                   busy={busy}
                   initialized={initialized}
+                  openDocumentSkill={() => setModal("skill")}
                   openFile={(path) => void navigate("file", path)}
                   newPlan={() => setModal("plan")}
                   newModule={() => setModal("module")}
@@ -757,6 +831,17 @@ export default function App() {
           </div>
         </main>
       </div>
+      {modal === "skill" && (
+        <DocumentSkill
+          project={project}
+          legacy={legacy}
+          paths={paths}
+          initialized={canInstallSkill}
+          close={() => setModal(null)}
+          install={installDocumentSkill}
+          openFile={(path) => void navigate("file", path)}
+        />
+      )}
       {modal === "records" && (
         <ProjectRecords
           key={project}

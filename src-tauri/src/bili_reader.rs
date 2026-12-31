@@ -11,6 +11,7 @@ use std::{
 use tauri::Url;
 
 pub(crate) const API: &str = "https://api.bilibili.com";
+pub(crate) const TAG_URL: &str = "https://api.bilibili.com/x/web-interface/view/detail/tag?bvid=";
 pub(crate) const META_LIMIT: usize = 2 * 1024 * 1024;
 const CAPTION_LIMIT: usize = 4 * 1024 * 1024;
 const TRANSCRIPT_LIMIT: usize = 2 * 1024 * 1024;
@@ -21,6 +22,7 @@ static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BiliSubtitle {
     title: String,
+    tags: Vec<String>,
     source_url: String,
     transcript: String,
     missing: bool,
@@ -426,14 +428,16 @@ fn collect_subtitles(
     }
     Ok(BiliSubtitle {
         title,
+        tags: crate::bili_discovery::video_tags(&bv, |url| get(url, cookie, META_LIMIT))
+            .unwrap_or_default(),
         source_url,
         missing: transcript.is_empty(),
         transcript,
     })
 }
 
-// Context, subtitles and screenshots use the same metadata. Scope this single
-// in-memory entry to the exact video and session without retaining the token.
+// Keep one response per endpoint so context and subtitles share metadata
+// and tags for the exact video and session without retaining the token.
 struct Metadata {
     bvid: String,
     session: Option<u64>,
@@ -452,6 +456,18 @@ fn cached_video(
     cookie: Option<&str>,
     fetch: impl FnOnce() -> Result<Value, String>,
 ) -> Result<Value, String> {
+    cached_metadata(cache, bvid, cookie, fetch, |response| {
+        check_api(response).is_ok_and(|data| data["bvid"] == bvid && data["pages"].is_array())
+    })
+}
+
+fn cached_metadata(
+    cache: &mut Option<Metadata>,
+    bvid: &str,
+    cookie: Option<&str>,
+    fetch: impl FnOnce() -> Result<Value, String>,
+    cacheable: impl FnOnce(&Value) -> bool,
+) -> Result<Value, String> {
     let session = session_id(cookie)?;
     if let Some(entry) = cache {
         if entry.bvid == bvid
@@ -463,7 +479,7 @@ fn cached_video(
     }
     *cache = None;
     let response = fetch()?;
-    if check_api(&response).is_ok_and(|data| data["bvid"] == bvid && data["pages"].is_array()) {
+    if cacheable(&response) {
         *cache = Some(Metadata {
             bvid: bvid.into(),
             session,
@@ -476,6 +492,7 @@ fn cached_video(
 
 pub(crate) fn get_json(url: &str, cookie: Option<&str>, limit: usize) -> Result<Value, String> {
     static LAST_VIDEO: Mutex<Option<Metadata>> = Mutex::new(None);
+    static LAST_TAGS: Mutex<Option<Metadata>> = Mutex::new(None);
     let fetch = || get_json_with_device(url, cookie, None, limit);
     if let Some(bvid) = url
         .strip_prefix("https://api.bilibili.com/x/web-interface/view?bvid=")
@@ -483,6 +500,15 @@ pub(crate) fn get_json(url: &str, cookie: Option<&str>, limit: usize) -> Result<
     {
         let mut cache = LAST_VIDEO.lock().map_err(|_| "视频资料缓存不可用。")?;
         return cached_video(&mut cache, bvid, cookie, fetch);
+    }
+    if let Some(bvid) = url
+        .strip_prefix(TAG_URL)
+        .filter(|v| limit == META_LIMIT && valid_bv(v))
+    {
+        let mut cache = LAST_TAGS.lock().map_err(|_| "视频标签缓存不可用。")?;
+        return cached_metadata(&mut cache, bvid, cookie, fetch, |response| {
+            response["code"] == 0 && response["data"].is_array()
+        });
     }
     fetch()
 }
@@ -704,14 +730,17 @@ mod tests {
                     json!({"code":0,"data":{"bvid":bv,"title":"示例","pages":[{"page":1,"cid":123}],
                     "subtitle":{"list":[{"lan":"zh-CN","subtitle_url":"//i1.hdslb.com/sub"}]}}}),
                 )
+            } else if url.starts_with(TAG_URL) {
+                Err("标签暂不可用".to_owned())
             } else {
                 assert_eq!(url, "https://i1.hdslb.com/sub");
                 Ok(json!({"body":[{"from":1,"to":2,"content":"字幕"}]}))
             }
         })
         .unwrap();
-        assert_eq!(calls, 2);
+        assert_eq!(calls, 3);
         assert_eq!(result.title, "示例");
+        assert!(result.tags.is_empty());
         assert!(!result.missing);
     }
 
@@ -730,6 +759,7 @@ mod tests {
                     {"lan":"zh-CN","subtitle_url":"http://i0.hdslb.com/manual"}]}}}),
                 3 => json!({"body":[{"from":3.0,"to":3.944,"content":"第二句"},
                     {"from":2.0,"to":2.56,"content":"第一句"}]}),
+                4 => json!({"code":0,"data":[{"tag_name":"教程"}]}),
                 _ => panic!("unexpected extra request"),
             })
         })
@@ -739,6 +769,8 @@ mod tests {
             format!("{API}/x/player/wbi/v2?bvid={bv}&cid=102")
         );
         assert_eq!(calls[2], ("https://i0.hdslb.com/manual".into(), None));
+        assert_eq!(calls[3], (format!("{TAG_URL}{bv}"), Some("a%2Cb".into())));
+        assert_eq!(result.tags, ["教程"]);
         assert_eq!(calls[0].1.as_deref(), Some("a%2Cb"));
         assert_eq!(
             result.source_url,
@@ -763,6 +795,9 @@ mod tests {
                 if url.contains("/x/player/wbi/v2?") {
                     assert!(url.ends_with("&cid=123"));
                     return Ok(json!({"code":0,"data":player}));
+                }
+                if url.starts_with(TAG_URL) {
+                    return Ok(json!({"code":0,"data":[]}));
                 }
                 Ok(caption
                     .clone()
@@ -885,6 +920,9 @@ mod tests {
                     assert!(url.ends_with("&cid=2"));
                     return Ok(json!({"code":0,"data":{"cid":2,"login_mid":12,"subtitle":{"subtitles":tracks}}}));
                 }
+                if url.starts_with(TAG_URL) {
+                    return Ok(json!({"code":0,"data":[{"tag_name":"教程"}]}));
+                }
                 assert_eq!(cookie, None);
                 match url {
                     "https://i1.hdslb.com/empty" => Ok(json!({"body":[]})),
@@ -895,7 +933,7 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(result).unwrap(),
                 json!({
-                    "title":"课程 · P2 下篇", "sourceUrl":source, "transcript":"", "missing":true
+                    "title":"课程 · P2 下篇", "sourceUrl":source, "transcript":"", "missing":true, "tags":["教程"]
                 })
             );
         }
@@ -916,6 +954,7 @@ mod tests {
                     {"lan":"ai-zh","subtitle_url":"//i1.hdslb.com/auto"},
                     {"lan":"zh-CN","subtitle_url":"https://i1.hdslb.com/manual"}]}}}),
                 5 => json!({"body":[{"from":1,"to":2,"content":"Hello"}]}),
+                6 => json!({"code":-352}),
                 _ => panic!("unexpected request"),
             })
         })

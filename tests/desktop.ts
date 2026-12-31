@@ -51,6 +51,8 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
       );
       const requests: { cmd: string; args: any }[] = [];
       const settings = { projects };
+      const legacyProjects = new Set<string>();
+      const skillRegistrations = new Set<string>();
       const catalog: any[] = [];
       const defaults: Record<string, unknown> = {};
       const failures: Record<string, string> = {};
@@ -61,6 +63,7 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
         configured: false,
         revision: 1,
       };
+      const vision = { ...ai, mode: "local" };
       const account = { loggedIn: false, userId: null as string | null };
       const qr = { id: "", outcome: "waiting", count: 0 };
       const feed = {
@@ -88,8 +91,10 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
         defaults,
         failures,
         all,
+        legacyProjects,
         externalEdit,
         ai,
+        vision,
         account,
         qr,
         feed,
@@ -107,7 +112,7 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
         },
         async invoke(cmd: string, args: any = {}) {
           const recorded =
-            cmd === "save_ai_settings" && args.apiKey
+            (cmd === "save_ai_settings" || cmd === "save_vision_settings") && args.apiKey
               ? { ...args, apiKey: "[provided]" }
               : args;
           requests.push({ cmd, args: recorded });
@@ -119,6 +124,7 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
               "analyze_video",
               "summarize_video",
               "filter_video_titles",
+              "match_video_tags",
             ].includes(cmd) &&
             args.expectedRevision !== ai.revision
           )
@@ -142,8 +148,25 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
               return settings;
             case "video_media_status":
               return { ffmpeg: false, whisper: false };
+            case "read_bili_tags":
+              return [];
             case "get_ai_settings":
               return { ...ai };
+            case "get_vision_settings":
+              return { ...vision };
+            case "save_vision_settings":
+              if (args.expectedRevision !== vision.revision) throw Error("图片 AI 设置已更改");
+              if (args.mode === "auto" && !args.autoConfirmed) throw Error("未授权自动识别");
+              vision.endpoint = args.endpoint;
+              vision.model = args.model;
+              vision.mode = args.mode;
+              vision.configured = Boolean(vision.model && vision.endpoint);
+              vision.revision++;
+              if (args.keyAction === "clear") vision.hasKey = false;
+              if (args.keyAction === "replace") vision.hasKey = Boolean(args.apiKey);
+              return { ...vision };
+            case "screen_ocr":
+              return "";
             case "save_ai_settings":
               ai.endpoint = args.endpoint;
               ai.model = args.model;
@@ -197,7 +220,35 @@ export async function mockDesktop(page: Page, projects = [game, toolsProject]) {
               if (!all.has(args.path)) throw new Error("未登记的测试项目");
               return (selected = args.path);
             case "list_files":
-              return Object.keys(files);
+              return {
+                paths: Object.keys(files),
+                legacy: legacyProjects.has(selected),
+              };
+            case "install_document_skill": {
+              if (args.path !== selected || !files["config.json"])
+                throw new Error("请选择已初始化的项目");
+              const prefix = legacyProjects.has(selected)
+                ? "showu"
+                : "fishshow";
+              const path = `skills/${prefix}-optimize-docs/SKILL.md`;
+              const created = !(path in files);
+              const registered = !skillRegistrations.has(selected);
+              files[path] ??= "# 优化项目文档结构";
+              skillRegistrations.add(selected);
+              return { created, registered };
+            }
+            case "upgrade_project":
+              if (args.path !== selected || !legacyProjects.delete(selected))
+                throw new Error("当前项目无法升级");
+              all.set(selected, {
+                "config.json": documents["config.json"],
+                "plans.md": "# 计划登记\n",
+                ...files,
+              });
+              return {
+                copied: Object.keys(files).length,
+                warning: w.__test.upgradeWarning ?? null,
+              };
             case "read_file":
               if (!(args.path in files)) throw new Error("找不到测试文件");
               return files[args.path];

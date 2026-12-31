@@ -4,7 +4,9 @@ mod embedded;
 pub(crate) mod export;
 pub(crate) mod install;
 mod preview;
+mod recognition;
 mod segments;
+pub(crate) mod studio;
 mod tracks;
 use crate::{bili_reader, transport};
 use base64::prelude::*;
@@ -37,6 +39,12 @@ static BUSY: Mutex<()> = Mutex::new(());
 struct Frame {
     seconds: f64,
     src: String,
+}
+
+#[derive(Clone, Copy)]
+enum FrameKind {
+    Preview,
+    Recognition,
 }
 
 #[derive(Serialize)]
@@ -313,6 +321,7 @@ impl Ffmpeg {
         name: &str,
         at: f64,
         fragment: bool,
+        kind: FrameKind,
     ) -> Result<String> {
         let mut command = decoder(&self.encoder);
         command.arg("-nostdin");
@@ -325,22 +334,30 @@ impl Ffmpeg {
         if fragment {
             command.args(["-ss", &at.to_string()]);
         }
+        let (scale, quality, timeout, limit) = match kind {
+            FrameKind::Preview => ("scale=960:540:force_original_aspect_ratio=decrease", "3", 30, MIB),
+            // Preserve small text and portrait video without upscaling low-resolution sources.
+            FrameKind::Recognition => (
+                "scale='min(iw,if(gte(iw,ih),1920,1080))':'min(ih,if(gte(iw,ih),1080,1920))':force_original_aspect_ratio=decrease",
+                "2", 10, 2 * MIB,
+            ),
+        };
         command.args([
             "-map",
             "0:v:0",
             "-frames:v",
             "1",
             "-vf",
-            "scale=960:540:force_original_aspect_ratio=decrease",
+            scale,
             "-q:v",
-            "3",
+            quality,
             name,
         ]);
-        run(&mut command, dir, 30, "提取截图")?;
-        jpeg(&bounded_read(&dir.join(name), MIB)?)
+        run(&mut command, dir, timeout, "提取截图")?;
+        jpeg(&bounded_read(&dir.join(name), limit)?)
     }
 
-    fn frames(&self, input: &Path, dir: &Path, output: &mut Media) -> Result<()> {
+    fn duration(&self, input: &Path, dir: &Path) -> Result<f64> {
         let duration = dir.join("duration.txt");
         let fd = fs::File::create(&duration).map_err(|_| "无法保存视频时长。")?;
         run(
@@ -358,16 +375,20 @@ impl Ffmpeg {
             15,
             "读取视频时长",
         )?;
-        let seconds = String::from_utf8_lossy(&bounded_read(&duration, 128)?)
+        String::from_utf8_lossy(&bounded_read(&duration, 128)?)
             .trim()
             .parse::<f64>()
             .ok()
             .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or("无法识别视频时长。")?;
+            .ok_or_else(|| "无法识别视频时长。".into())
+    }
+
+    fn frames(&self, input: &Path, dir: &Path, output: &mut Media) -> Result<()> {
+        let seconds = self.duration(input, dir)?;
         for step in [1, 3, 5] {
             let at = (seconds * step as f64 / 6.0 * 1000.0).floor() / 1000.0;
             let name = format!("frame-{step}.jpg");
-            let frame = self.frame(input, dir, &name, at, false);
+            let frame = self.frame(input, dir, &name, at, false, FrameKind::Preview);
             if let Ok(src) = frame {
                 output.frames.push(Frame { seconds: at, src });
             }
@@ -687,6 +708,26 @@ fn process(
         }
     }
     Ok(output)
+}
+
+#[tauri::command]
+pub(crate) async fn capture_recognition_frames(
+    app: tauri::AppHandle,
+    source: String,
+    seconds: Vec<f64>,
+    rights_confirmed: bool,
+) -> Result<recognition::RecognitionFrames> {
+    if !rights_confirmed {
+        return Err("请先确认有权提取此视频的画面。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = BUSY
+            .try_lock()
+            .map_err(|_| "已有媒体任务在运行，请稍后再试。")?;
+        recognition::capture(&source, seconds, || crate::bili_account::session(&app))
+    })
+    .await
+    .map_err(|_| "识别画面提取任务异常结束。")?
 }
 
 // A manual transcript is independent of frame extraction. A local input

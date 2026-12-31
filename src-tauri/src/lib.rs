@@ -1,6 +1,8 @@
 mod transport;
 mod secrets;
 mod storage;
+mod project_skills;
+mod project_upgrade;
 mod legacy;
 mod migration;
 mod bili_reader;
@@ -9,9 +11,13 @@ mod bili_feed;
 mod video_ai;
 mod bili_discovery;
 mod video_digest;
+mod studio_voice;
+mod studio_script;
 mod title_filter;
 mod video_media;
 mod ai_settings;
+mod screen_ocr;
+mod vision;
 mod reading_actions;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -45,7 +51,14 @@ fn project(w: &Workspace) -> Result<PathBuf> {
 fn management_dir(project: &Path) -> PathBuf {
     let native = project.join(".fishshow");
     let previous = project.join(".showu");
-    if !native.exists() && previous.is_dir() { previous } else { native }
+    // An inaccessible directory or dangling link is not an absent native entry.
+    if fs::symlink_metadata(&native).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && previous.is_dir()
+    {
+        previous
+    } else {
+        native
+    }
 }
 fn root(w: &Workspace) -> Result<PathBuf> {
     Ok(management_dir(&project(w)?))
@@ -166,21 +179,41 @@ fn initialize_project(state: State<AppState>, app: tauri::AppHandle) -> Result<V
     Ok(created)
 }
 
+fn selected_project(workspace: &Workspace, path: &str) -> Result<PathBuf> {
+    let selected = project(workspace)?;
+    if selected.to_string_lossy() != path {
+        return Err("所选项目已变化，请重新打开目标项目。".into());
+    }
+    Ok(selected)
+}
+
+#[tauri::command]
+fn install_document_skill(path: String, state: State<AppState>) -> Result<project_skills::Installed> {
+    let w = lock(&state)?;
+    project_skills::install(&selected_project(&w, &path)?)
+}
+
 fn complete_files(project: &Path) -> Result<Vec<String>> {
-    use std::io::Write;
     let dir = management_dir(project);
     let _writer = storage::project_writer(&dir)?;
     let folder_name = dir.file_name().and_then(|part| part.to_str()).ok_or("无效管理目录")?;
     let skill_prefix = if folder_name == ".showu" { "showu-" } else { "fishshow-" };
     let mut created = Vec::new();
-    for folder in ["plans", "requirements"] {
+    let folders = if folder_name == ".showu" {
+        &["plans", "requirements"][..]
+    } else {
+        &["plans", "requirements", "notes"][..]
+    };
+    for folder in folders {
         safe_path(&dir, &format!("{folder}/check.md"))?;
         fs::create_dir_all(dir.join(folder)).map_err(|e| e.to_string())?;
     }
+    for skill in project_skills::BUILTINS {
+        if let Some(label) = project_skills::add_missing(&dir, skill)? {
+            created.push(label);
+        }
+    }
     for (name, content) in [
-        ("skills/showu-create-plan/SKILL.md", include_str!("../../skills/showu-create-plan/SKILL.md")),
-        ("skills/showu-record-requirements/SKILL.md", include_str!("../../skills/showu-record-requirements/SKILL.md")),
-        ("skills/showu-update-status/SKILL.md", include_str!("../../skills/showu-update-status/SKILL.md")),
         ("protocol.md", include_str!("../../docs/protocol.md")),
         ("brief.md", ""),
         (
@@ -193,30 +226,63 @@ fn complete_files(project: &Path) -> Result<Vec<String>> {
         let (path, label) = if name == "AGENTS.md" {
             (safe_path(project, name)?, name.to_string())
         } else {
-            let name = name.replace("showu-", skill_prefix);
-            (safe_path(&dir, &name)?, format!("{folder_name}/{name}"))
+            (safe_path(&dir, name)?, format!("{folder_name}/{name}"))
         };
-        if path.is_file() { continue; }
-        if path.exists() { return Err(format!("{label} 已被目录占用")); }
-        let parent = path.parent().ok_or("无父目录")?;
-        fs::create_dir_all(parent).map_err(|e| format!("{label}: {e}"))?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        let content = content.replace(".showu", folder_name).replace(".fishshow", folder_name)
+        let mut content = content.replace(".showu", folder_name).replace(".fishshow", folder_name)
             .replace("showu-", skill_prefix);
-        temp.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
-        match temp.persist_noclobber(&path) {
-            Ok(_) => created.push(label),
-            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => (),
-            Err(e) => return Err(format!("{label}: {e}")),
+        if name == "AGENTS.md" {
+            content = project_skills::with_optimizer_rule(&dir, &content);
+        }
+        if storage::create_missing(&path, &content)? {
+            created.push(label);
         }
     }
     Ok(created)
 }
-#[tauri::command]
-fn list_files(state: State<AppState>) -> Result<Vec<String>> {
-    let w = lock(&state)?;
-    storage::list_files(&root(&w)?)
+
+#[derive(Serialize)]
+struct ProjectListing {
+    paths: Vec<String>,
+    legacy: bool,
 }
+
+#[tauri::command]
+fn list_files(state: State<AppState>) -> Result<ProjectListing> {
+    let w = lock(&state)?;
+    let dir = root(&w)?;
+    Ok(ProjectListing {
+        paths: storage::list_files(&dir)?,
+        legacy: dir.ends_with(".showu"),
+    })
+}
+
+fn upgrade_selected<R: tauri::Runtime>(
+    workspace: &mut Workspace,
+    app: tauri::AppHandle<R>,
+    path: &str,
+) -> Result<project_upgrade::UpgradeResult> {
+    let selected = selected_project(workspace, path)?;
+    let mut result = project_upgrade::upgrade(&selected)?;
+    if let Err(e) = watch(workspace, app) {
+        result.warn(format!("文件监听未启动，请重新打开项目。{e}"));
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn upgrade_project(
+    path: String,
+    app: tauri::AppHandle,
+) -> Result<project_upgrade::UpgradeResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut w = lock(&state)?;
+        upgrade_selected(&mut w, app.clone(), &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn read_file(path: String, state: State<AppState>) -> Result<String> {
     let w = lock(&state)?;
@@ -234,10 +300,7 @@ fn save_file(
     let target = safe_path(&dir, &path)?;
     let _writer = storage::project_writer(&dir)?;
     if path == "config.json" {
-        let value: serde_json::Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
-        if value.get("schemaVersion").and_then(|v| v.as_u64()) != Some(1) {
-            return Err("config.schemaVersion 必须为 1".into());
-        }
+        storage::validate_config(&content)?;
     }
     save_checked(&target, &content, expected.as_deref())
 }
@@ -464,6 +527,8 @@ pub fn run() {
     }
     tauri::Builder::default()
         .manage(migration::NotebookTransfer::default())
+        .manage(video_media::studio::Studio::default())
+        .on_window_event(video_media::studio::window_event)
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let config_path = app.path().app_config_dir()?.join("settings.json");
@@ -492,15 +557,30 @@ pub fn run() {
             video_ai::analyze_video,
             bili_discovery::search_bili_videos,
             bili_discovery::read_bili_context,
+            bili_discovery::read_bili_tags,
             video_digest::summarize_video,
+            studio_voice::studio_voices,
+            studio_voice::studio_speak,
+            studio_script::studio_script,
             title_filter::filter_video_titles,
+            title_filter::match_video_tags,
             video_media::video_media,
+            screen_ocr::screen_ocr,
+            video_media::capture_recognition_frames,
+            vision::recognize_image,
             video_media::transcribe_video,
             video_media::export::download_video,
+            video_media::studio::studio_begin,
+            video_media::studio::studio_audio,
+            video_media::studio::studio_frame,
+            video_media::studio::studio_finish,
+            video_media::studio::studio_cancel,
             video_media::video_media_status,
             video_media::install::install_media_tools,
             ai_settings::get_ai_settings,
             ai_settings::save_ai_settings,
+            ai_settings::get_vision_settings,
+            ai_settings::save_vision_settings,
             migration::legacy_preview,
             migration::import_legacy_workspace,
             migration::open_legacy_notebook,
@@ -513,6 +593,8 @@ pub fn run() {
             select_project,
             remove_project,
             initialize_project,
+            install_document_skill,
+            upgrade_project,
             list_files,
             read_file,
             save_file,

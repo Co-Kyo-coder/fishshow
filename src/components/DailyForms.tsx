@@ -240,7 +240,7 @@ export function Subscriptions({
                     <>
                       <p>
                         按播放量选取尚未采集的视频，提取画面和字幕，缺字幕时尝试本地转录。无正文则跳过。每条最多调用
-                        7 次模型，可能产生费用。
+                        7 次总结模型。快速识别默认在本机进行，若启用自动图片 AI，每条另有最多 13 次图片请求，可能产生费用。
                       </p>
                       <label className="daily-checkbox">
                         <input name="rights" type="checkbox" required />
@@ -460,6 +460,9 @@ export function MaterialForm({
                   maxLength={4096}
                   placeholder="支持带分 P 的视频链接"
                 />
+                {desktop && (
+                  <small>填写链接后，保存时会尝试获取 B 站标签。</small>
+                )}
               </label>
               <label>
                 视频标题
@@ -534,7 +537,7 @@ export function MaterialForm({
           {file && (
             <label className="daily-checkbox">
               <input type="checkbox" required />
-              我有权提取视频画面，并在没有字幕时进行本地转录。
+              我有权提取视频画面，并在没有字幕时进行本地转录。将自动快速识别，图片 AI 遵循独立设置。
             </label>
           )}
           {initial.digest && <p>更改文字会清除旧总结，保存后可重新生成。</p>}

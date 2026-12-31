@@ -83,7 +83,7 @@ function ImportActions({
         <strong>读取 B 站视频</strong>
         {empty && (
           <>
-            <span>粘贴视频链接或 BV 号，读取并保存字幕。</span>
+            <span>粘贴视频链接或 BV 号，读取并保存字幕和标签。</span>
             <ArrowRight size={32} aria-hidden />
           </>
         )}
@@ -182,6 +182,7 @@ export function VideoLibrary({
   const [status, setStatus] = useState("");
   const [draft, setDraft] = useState(false);
   const [subscriptionDirty, setSubscriptionDirty] = useState(false);
+  const [studioDirty, setStudioDirty] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [fileBusy, setFileBusy] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
@@ -194,9 +195,9 @@ export function VideoLibrary({
       ?.scrollTo(0, view === "shelf" ? scroll.current : 0);
   }, [view]);
   useEffect(() => {
-    onDirty(draft || subscriptionDirty);
+    onDirty(draft || subscriptionDirty || studioDirty);
     return () => onDirty(false);
-  }, [draft, subscriptionDirty, onDirty]);
+  }, [draft, subscriptionDirty, studioDirty, onDirty]);
   useEffect(() => {
     const refresh = () => setAttempt((n) => n + 1);
     window.addEventListener("fishshow-readings-changed", refresh);
@@ -290,6 +291,7 @@ export function VideoLibrary({
     );
     return saveReading(item, "bili", {
       transcript: result.transcript,
+      tags: result.tags,
       keepExisting: true,
     });
   }
@@ -543,6 +545,7 @@ export function VideoLibrary({
           ask={confirm}
           onDirty={setDraft}
           subscriptionDirty={subscriptionDirty}
+          onStudioDirty={setStudioDirty}
           onSubscriptionDirty={setSubscriptionDirty}
           onSaved={updateNote}
           onRemove={(record) => void remove(record)}

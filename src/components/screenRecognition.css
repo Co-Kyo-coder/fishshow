@@ -1,0 +1,142 @@
+.screen-summary {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+.screen-summary code {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.screen-recognition {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-block: 16px 24px;
+  border-block: var(--rule);
+  padding-block: 12px;
+  font-size: 14px;
+  container-type: inline-size;
+}
+.screen-recognition h3,
+.screen-row,
+.screen-value {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+}
+.screen-recognition h3 {
+  margin-right: auto;
+}
+.screen-row .button.small {
+  min-height: 36px;
+  padding: 6px 10px;
+  gap: 6px;
+}
+.screen-recognition summary {
+  padding: 4px;
+  font-weight: 700;
+}
+.screen-recognition summary:not(:hover) {
+  background: var(--color-mint);
+}
+.screen-recognition details > p {
+  margin-top: 8px;
+}
+.screen-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(48dvh, 480px);
+  overflow: auto;
+  scroll-padding: 8px;
+}
+.screen-result {
+  display: grid;
+  grid-template-columns: minmax(80px, 22%) minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 12px;
+}
+.screen-result + .screen-result {
+  border-top: 1px solid var(--ink);
+}
+.screen-result :focus-visible {
+  outline-offset: -2px;
+}
+.screen-thumb {
+  align-self: start;
+  cursor: zoom-in;
+  background: var(--ink);
+  border: var(--rule);
+  aspect-ratio: 16 / 9;
+}
+.screen-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.screen-result a {
+  font-variant-numeric: tabular-nums;
+}
+.screen-value {
+  background: color-mix(in srgb, var(--color-mint) 10%, var(--canvas));
+  padding: 4px 8px;
+  margin-top: 6px;
+}
+.screen-value code {
+  flex: 1 1 150px;
+  white-space: pre-wrap;
+  font-family: Consolas, monospace;
+}
+.screen-value button {
+  margin-left: auto;
+}
+.screen-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+.screen-paste {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  border: 2px dashed var(--ink);
+  padding: 24px 16px;
+}
+.screen-recognition .daily-frames button {
+  cursor: pointer;
+}
+.screen-image {
+  max-height: 50dvh;
+  overflow: auto;
+}
+.screen-image button,
+.screen-image img {
+  display: block;
+  width: 100%;
+  max-height: 50dvh;
+  cursor: zoom-in;
+}
+.screen-image button[aria-pressed="true"],
+.screen-image button[aria-pressed="true"] img {
+  width: auto;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+@container (max-width: 480px) {
+  .screen-recognition > .screen-row .button {
+    flex: 1 1 44%;
+    padding-inline: 4px;
+  }
+  .screen-result {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .screen-thumb {
+    width: 132px;
+  }
+}

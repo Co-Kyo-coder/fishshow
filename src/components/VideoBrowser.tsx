@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, Filter, LoaderCircle, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, LoaderCircle, Plus, Search, X } from "lucide-react";
 import { desktop } from "../api";
 import { displayedSource, type SavedReading } from "../reading";
 import { localDay, type Video } from "../daily/domain";
@@ -22,10 +24,14 @@ import { collectionStatus, type VideoRow } from "../daily/videoIndex";
 import { useVideoRows } from "./useVideoRows";
 import { DailyDetail, type Ask } from "./DailyDetail";
 import { MaterialForm } from "./DailyForms";
-import { VideoList } from "./VideoList";
+import { VideoList, useVideoSelection } from "./VideoList";
+import { TagDialog, TagFilter, type TagRequest } from "./VideoTags";
+import { matchesTag } from "../daily/tags";
 import { DailyModule } from "./DailyPage";
 import type { AISettings } from "./SubtitleAISettings";
 import "./daily.css";
+
+const NewsStudio = lazy(() => import("../studio/NewsStudio"));
 
 const scopes = {
   latest: "每日精选",
@@ -57,6 +63,7 @@ const defaultFilters = {
   time: "seen",
   start: "",
   end: "",
+  tag: "",
 };
 function matchesFilters(row: VideoRow, filters: typeof defaultFilters) {
   const { collection, time, start, end } = filters;
@@ -82,6 +89,8 @@ function matches({ video: v, note }: VideoRow, terms: string[]) {
     v.bvid,
     v.short,
     ...v.keywords,
+    ...(v.tags ?? []),
+    ...(v.customTags ?? []),
     item?.title,
     item?.summary,
     item?.sourceUrl,
@@ -108,6 +117,7 @@ type BrowserProps = {
   target?: VideoTarget;
   ask: Ask;
   onDirty: (dirty: boolean) => void;
+  onStudioDirty: (dirty: boolean) => void;
   onSaved: (note: SavedReading) => void;
   onRemove: (note: SavedReading) => void;
   onRemoved: (rows: VideoRow[]) => void;
@@ -125,6 +135,7 @@ export function VideoBrowser({
   target,
   ask,
   onDirty,
+  onStudioDirty,
   onSaved,
   onRemove,
   onRemoved,
@@ -155,21 +166,18 @@ export function VideoBrowser({
   const [selected, setSelected] = useState("");
   const [word, setWord] = useState("");
   const [search, setSearch] = useState("");
-  const [withTools, setWithTools] = useState(false);
   const [filters, setFilters] = useState(defaultFilters);
-  const { collection, time, start, end } = filters;
+  const [tagEditor, setTagEditor] = useState<TagRequest>();
+  const [shooting, setShooting] = useState<VideoRow[]>();
+  const [tagResult, setTagResult] = useState("");
+  const { collection, time, start, end, tag } = filters;
   const { list, checking, indexError } = useVideoRows(
     db.videos,
     shelf,
     collection !== "all",
   );
   const filtered = !!(
-    search ||
-    word ||
-    withTools ||
-    collection !== "all" ||
-    start ||
-    end
+    search || word || tag || collection !== "all" || start || end
   );
   const invalidDates = !!(start && end && start > end);
   const firstDaily = scope === "latest" && !db.prefs.keywords.length;
@@ -209,7 +217,6 @@ export function VideoBrowser({
   function clearFilters() {
     setWord("");
     setSearch("");
-    setWithTools(false);
     setFilters(defaultFilters);
   }
   function reset(next: Scope, id = "") {
@@ -229,7 +236,7 @@ export function VideoBrowser({
     }
     reset(next);
   }
-  const rows = useMemo(() => {
+  const candidates = useMemo(() => {
     const latest = new Set(db.latest);
     const terms = search.trim().toLowerCase().split(/\s+/u).filter(Boolean);
     const updated = ({ video, note }: VideoRow) =>
@@ -249,15 +256,31 @@ export function VideoBrowser({
           if (category === "notes" && !note) return false;
           if (!matchesFilters(row, filters)) return false;
         }
-        return (!withTools || !!note?.item.tools.length) && matches(row, terms);
+        return matches(row, terms);
       })
       .sort((a, b) =>
         scope === "latest"
           ? b.video.views - a.video.views
           : updated(b) - updated(a),
       );
-  }, [db.latest, list, scope, category, word, search, withTools, filters]);
+  }, [db.latest, list, scope, category, word, search, filters]);
+  const rows = useMemo(
+    () => candidates.filter(({ video }) => matchesTag(video, tag)),
+    [candidates, tag],
+  );
   const current = rows.find((row) => row.video.id === selected) ?? rows[0];
+  const multi = useVideoSelection(
+    rows,
+    visible && current && !checking
+      ? JSON.stringify([scope, category, word, search, filters])
+      : null,
+  );
+  function editTags(mode: TagRequest["mode"], tag?: string) {
+    const targets = multi.selection ? multi.chosen : [current];
+    if (!targets.length) return;
+    setTagResult("");
+    setTagEditor({ rows: targets, mode, tag });
+  }
   const activeTitle =
     active && list.find((row) => row.video.id === active)?.video.title;
   useLayoutEffect(() => {
@@ -407,19 +430,18 @@ export function VideoBrowser({
             <input
               type="search"
               aria-label="搜索视频"
-              placeholder="搜索标题、作者、笔记或工具"
+              placeholder="搜索标题、作者、标签、笔记或工具"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <button
-            className="reading-filter"
-            aria-pressed={withTools}
-            onClick={() => setWithTools(!withTools)}
-          >
-            <Filter size={16} />
-            有工具线索
-          </button>
+          {(list.length > 0 || tag) && (
+            <TagFilter
+              rows={candidates}
+              value={tag}
+              change={(tag) => setFilters({ ...filters, tag })}
+            />
+          )}
         </div>
         {!empty && importActions(false)}
       </div>
@@ -438,6 +460,46 @@ export function VideoBrowser({
             reset("all", id);
           }}
         />
+      )}
+      {shooting && (
+        <Suspense fallback={<p role="status">正在准备演播室…</p>}>
+          <NewsStudio
+            rows={shooting}
+            visible={visible}
+            ai={ai}
+            configure={configure}
+            onDirty={onStudioDirty}
+            close={() => setShooting(undefined)}
+          />
+        </Suspense>
+      )}
+      {tagEditor && (
+        <TagDialog
+          request={tagEditor}
+          library={list}
+          ai={ai}
+          configure={configure}
+          close={() => setTagEditor(undefined)}
+          done={(message) => {
+            multi.setSelection(null);
+            setTagEditor(undefined);
+            setTagResult(message);
+          }}
+        />
+      )}
+      {tagResult && !progress && (
+        <div className="collection-report">
+          <div role="status">
+            {tagResult}
+            <button
+              className="icon-button"
+              aria-label="关闭标签结果"
+              onClick={() => setTagResult("")}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
       )}
       {progress && (
         <div className="daily-working" role="status">
@@ -521,26 +583,22 @@ export function VideoBrowser({
             confirmBatch={scope === "saved" ? undefined : ask}
             ai={ai}
             configure={configure}
-            filter={
-              visible
-                ? JSON.stringify([
-                    scope,
-                    category,
-                    word,
-                    search,
-                    withTools,
-                    filters,
-                  ])
-                : null
-            }
+            multi={multi}
             busy={busy}
             select={select}
+            editTags={() => editTags("add")}
+            shoot={setShooting}
             onRemoved={onRemoved}
           />
           <div className="video-pane">
             <DailyDetail
               key={current.video.id}
               row={current}
+              editTags={editTags}
+              tagSelection={multi.selection ? multi.chosen.length : undefined}
+              filterTag={(value) =>
+                setFilters({ ...filters, tag: tag === value ? "" : value })
+              }
               ai={ai}
               configure={configure}
               ask={ask}

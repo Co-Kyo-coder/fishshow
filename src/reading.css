@@ -189,19 +189,6 @@
 .reading-search > input:focus {
   outline: 0;
 }
-.reading-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  font-size: 14px;
-  font-weight: 700;
-  border: 2px solid #000;
-}
-.reading-filter[aria-pressed="true"] {
-  background: var(--color-yellow);
-}
-.reading-filter:hover,
 .reading-row:hover {
   background: #000;
   color: #fff;

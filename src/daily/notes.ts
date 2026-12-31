@@ -70,7 +70,7 @@ export function findVideoNote(
 export async function openVideoNote(
   video: Pick<
     Video,
-    "id" | "url" | "title" | "noteId" | "reference" | "revision"
+    "id" | "url" | "title" | "noteId" | "reference" | "revision" | "tags"
   >,
   canSave?: () => Promise<boolean>,
 ): Promise<SavedReading | undefined> {
@@ -102,6 +102,7 @@ export async function openVideoNote(
   }
   const saved = await saveReading(item, video.url ? "bili" : "local", {
     transcript,
+    ...(video.tags?.length && { tags: video.tags }),
     keepExisting: true,
   });
   window.dispatchEvent(new Event("fishshow-readings-changed"));

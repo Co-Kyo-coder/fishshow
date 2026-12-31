@@ -5,6 +5,30 @@
 .subtitle-ai-settings .page-heading {
   align-items: flex-start;
 }
+.vision-settings.card {
+  margin-bottom: 16px;
+  padding: 0;
+}
+.vision-settings > summary {
+  padding: 16px 24px;
+  font-weight: 700;
+}
+.vision-settings[open] > summary {
+  border-bottom: var(--rule);
+}
+.vision-settings .subtitle-settings-form.card {
+  border: 0;
+  box-shadow: none;
+  margin: 0;
+}
+.vision-settings select {
+  width: 100%;
+  min-width: 0;
+}
+.vision-settings .subtitle-settings-footer label {
+  flex: 1 1 320px;
+  min-width: 0;
+}
 .subtitle-settings-form.card {
   padding: 0;
 }

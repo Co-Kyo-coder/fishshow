@@ -4,9 +4,7 @@ import {
   AudioLines,
   Captions,
   Bookmark,
-  Check,
   ChevronDown,
-  Copy,
   Download,
   FilePenLine,
   Image as Picture,
@@ -29,6 +27,7 @@ import {
 import { TranscriptDialog } from "./TranscriptDialog";
 import {
   processVideo,
+  readScreen,
   retryFrames,
   removeVideo,
   toggleSaved,
@@ -39,6 +38,7 @@ import {
 } from "../daily/engine";
 import { ensureVideo, partLabel, type VideoRow } from "../daily/videoIndex";
 import { VideoNotes } from "./VideoNotes";
+import { VideoTags, type TagRequest } from "./VideoTags";
 import { TranscriptSource } from "./readings/TranscriptSource";
 import { downloadReport } from "../daily/export";
 import { readMaterials } from "../daily/storage";
@@ -46,28 +46,11 @@ import type { AISettings } from "./SubtitleAISettings";
 import { MaterialForm } from "./DailyForms";
 import { Modal } from "./common";
 import { WebLink } from "./WebLink";
+import { ScreenRecognition } from "./ScreenRecognition";
+import { CopyText } from "./CopyText";
+import { screenLinks, type ScreenAction } from "../daily/recognition";
 
 export type Ask = (message: string) => Promise<boolean>;
-function CopyText({ text, label = "复制" }: { text: string; label?: string }) {
-  const [message, setMessage] = useState("");
-  return (
-    <button
-      className="text-link"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setMessage("已复制");
-        } catch {
-          setMessage("请选中文字复制");
-        }
-        window.setTimeout(() => setMessage(""), 2000);
-      }}
-    >
-      {message === "已复制" ? <Check size={14} /> : <Copy size={14} />}
-      {message || label}
-    </button>
-  );
-}
 
 function Comments({
   rows,
@@ -107,6 +90,9 @@ function Comments({
 
 export function DailyDetail({
   row,
+  editTags,
+  tagSelection,
+  filterTag,
   ask,
   ai,
   configure,
@@ -119,6 +105,9 @@ export function DailyDetail({
   progress,
 }: {
   row: VideoRow;
+  editTags: (mode: TagRequest["mode"], tag?: string) => void;
+  tagSelection?: number;
+  filterTag: (value: string) => void;
   ask: Ask;
   ai?: AISettings;
   configure: () => void;
@@ -218,6 +207,23 @@ export function DailyDetail({
       setPending(false);
     }
   }
+  const observedLinks =
+    tab === "digest"
+      ? [...new Set(data.recognition?.items.flatMap(screenLinks))]
+      : [];
+  async function handleScreen(action: ScreenAction) {
+    if (busy) return false;
+    setPending(true);
+    try {
+      const entry =
+        !row.persisted || (!data?.transcript.trim() && original.trim())
+          ? await ensureVideo(row)
+          : video;
+      return await readScreen(entry, action, ask);
+    } finally {
+      setPending(false);
+    }
+  }
   async function download() {
     if (
       !(await ask(
@@ -239,7 +245,7 @@ export function DailyDetail({
   async function collect() {
     if (
       await ask(
-        "请确认你有权读取该视频。将联网获取公开简介、置顶评论、热门评论、可用字幕和画面，没有可用字幕时才会临时获取音轨并在本机转录。资料文字或置顶状态变化后需要重新生成总结。",
+        "请确认你有权读取该视频。将联网获取标签、公开简介、置顶评论、热门评论、可用字幕和画面，没有可用字幕时才会临时获取音轨并在本机转录。将快速识别画面。若启用自动图片 AI，最多发送 13 张截图，可能产生费用。资料文字或置顶状态变化后需要重新生成总结。",
       )
     ) {
       setTab("source");
@@ -261,11 +267,11 @@ export function DailyDetail({
     if (
       await ask(
         scope +
-          "将把视频标题、字幕或转录、简介和评论发送给 " +
+          "将补做快速识别，可能按字幕提示读取视频片段，请确认有权读取。图片 AI 遵循独立设置。将把视频标题、字幕或转录、简介和评论发送给 " +
           ai.model +
           "（" +
           ai.endpoint +
-          "）。每条视频最多 7 次请求，可能产生费用。继续吗？",
+          "）。每条视频最多 7 次总结请求。若已启用自动图片 AI，另有最多 13 次图片请求，可能产生费用。继续吗？",
       )
     ) {
       setTab("digest");
@@ -323,7 +329,7 @@ export function DailyDetail({
                     await ask(
                       "从本机移除《" +
                         video.title +
-                        "》及其总结、截图和素材？笔记和原文件会保留，匹配订阅的视频以后可能再次出现在榜单中。",
+                        "》及其自定义标签、总结、截图和素材？笔记和原文件会保留，匹配订阅的视频以后可能再次出现在榜单中。",
                     )
                   )
                     void removeVideo(id);
@@ -351,6 +357,13 @@ export function DailyDetail({
           )}
           {video.duration && <span>{video.duration}</span>}
         </div>
+        <VideoTags
+          row={row}
+          busy={busy}
+          edit={editTags}
+          selection={tagSelection}
+          filter={filterTag}
+        />
       </header>
       <div
         className="daily-tabs detail-tabs"
@@ -488,7 +501,7 @@ export function DailyDetail({
                 onClick={async () => {
                   if (
                     await ask(
-                      "确认有权读取该视频后，将联网补采最多三张画面。保留现有字幕、简介、评论、笔记和总结，不调用 AI。",
+                      "确认有权读取该视频后，将联网补采最多三张画面。会快速识别画面，图片 AI 遵循独立设置。保留现有字幕、简介、评论、笔记和总结。",
                     )
                   ) {
                     setError("");
@@ -535,6 +548,17 @@ export function DailyDetail({
       {tab === "source" && (
         <>
           <Comments rows={comments.filter((c) => c.pinned)} pinned />
+          <ScreenRecognition
+            video={video}
+            data={
+              data.transcript.trim() || !original
+                ? data
+                : { ...data, transcript: original }
+            }
+            busy={busy}
+            ask={ask}
+            onAction={handleScreen}
+          />
           <section className="video-text" aria-label="字幕原文">
             <div className="daily-row">
               <h3>字幕</h3>
@@ -629,6 +653,34 @@ export function DailyDetail({
           <p>{digest.short}</p>
         </div>
       )}
+      {tab === "digest" && data.recognition && (
+        <section className="screen-summary" aria-label="画面中的链接">
+          <div className="daily-row">
+            <h3>
+              画面识别
+              {observedLinks.length
+                ? " · " + observedLinks.length + " 条链接"
+                : ""}
+            </h3>
+            <button className="text-link" onClick={() => setTab("source")}>
+              查看截图与识别结果
+            </button>
+          </div>
+          {observedLinks.slice(0, 5).map((link) => (
+            <div className="daily-row daily-prompt" key={link}>
+              <code>{link}</code>
+              <CopyText text={link} label="复制画面链接" />
+            </div>
+          ))}
+          <small>
+            {observedLinks.length
+              ? "识别结果可能有误，请对照截图核实。"
+              : data.recognition.quick?.warnings.length
+                ? "部分画面未能识别，可在原始资料中查看详情。"
+                : "未发现可直接提取的网址，可查看识别文字和二维码。"}
+          </small>
+        </section>
+      )}
       {frames.length > 0 && (
         <div className="daily-frames">
           {frames.map((frame, i) => (
@@ -666,7 +718,7 @@ export function DailyDetail({
             <p className="daily-foot">
               {digest.model} ·{" "}
               {new Date(data.generatedAt || 0).toLocaleString("zh-CN")} ·
-              请对照原始资料核对关键内容。仅在画面中出现的文字不会自动提取。
+              请对照原始资料核对关键内容。画面识别结果单独展示，不发送给文字总结模型。
             </p>
           </section>
         ) : !hasSources && !progress ? (

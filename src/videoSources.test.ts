@@ -147,6 +147,7 @@ it("passes the normalized part to both local lookup and an authorized subtitle r
     sourceUrl: p2.url,
     title: "教程 · P2",
     transcript: "第二章的内容。",
+    tags: ["编程", "教程"],
   });
   const result = note("second", p2.url);
   vi.mocked(saveReading).mockResolvedValue(result);
@@ -163,6 +164,10 @@ it("passes the normalized part to both local lookup and an authorized subtitle r
   expect(saveReading).toHaveBeenCalledWith(
     expect.objectContaining({ sourceUrl: p2.url }),
     "bili",
-    { transcript: "第二章的内容。", keepExisting: true },
+    {
+      transcript: "第二章的内容。",
+      tags: ["编程", "教程"],
+      keepExisting: true,
+    },
   );
 });

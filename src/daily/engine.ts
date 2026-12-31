@@ -9,6 +9,8 @@ import {
   type SpeechOptions,
 } from "../biliText";
 import { captureMedia } from "../mediaFrames";
+import { recognizeScreens } from "./screenReader";
+import type { ScreenAction } from "./recognition";
 import {
   blank,
   emptyMaterials,
@@ -36,6 +38,7 @@ import {
   type ResolveDeletion,
 } from "./storage";
 import type { VideoRow } from "./videoIndex";
+import { withPlatformTags } from "./tags";
 
 export type BatchAction =
   | { kind: "collect" }
@@ -89,6 +92,7 @@ export function dismissBatchReport() {
   update({ batchReport: undefined });
 }
 let channel: BroadcastChannel | undefined;
+let cancelled = false;
 async function reload() {
   const db = await readLibrary();
   update({ db, ready: true, version: state.version + 1 });
@@ -106,6 +110,7 @@ async function run(
   silent = false,
 ): Promise<boolean> {
   if (state.progress || !state.ready) return false;
+  cancelled = false;
   update({ progress: label, active: "", ...(silent ? {} : { error: "" }) });
   try {
     const task = async () => {
@@ -164,6 +169,26 @@ export function toggleSaved(id: string) {
     });
   });
 }
+
+// This also covers entries previously represented by a note alone, without
+// copying the transcript or marking them as collected.
+function saveHeaders(changes: Video[]) {
+  const { db } = state;
+  const videos = new Map(db.videos.map((video) => [video.id, video]));
+  for (const video of changes) videos.set(video.id, video);
+  return commit({ ...db, videos: [...videos.values()] });
+}
+
+export function editVideoTags(
+  label: string,
+  edit: (videos: Video[]) => Promise<Video[]>,
+) {
+  return run(label, async () => {
+    const changes = await edit(state.db.videos);
+    if (changes.length) await saveHeaders(changes);
+  });
+}
+
 // Saving a source selection adds only the public video links. Keep the ranked
 // list, subscribed keywords and any already collected material unchanged.
 export function bookmarkVideos(
@@ -267,10 +292,78 @@ export function savePreferences(prefs: Preferences) {
 
 type Context = Pick<Materials, "description" | "comments"> & {
   warning: string;
+  tags?: string[];
 };
 
 const restrictedMessage =
   /暂时限制|要求验证|重新扫码登录|未允许本次访问|没有读取该内容的权限|没有权限|无法查看|账号已退出/;
+
+// Frame recognition is optional enrichment. Its failures must never prevent
+// saving a transcript or generating a text summary.
+async function quickScan(
+  video: Video,
+  data: Materials,
+  localPath: string | null = null,
+  prefix = "",
+) {
+  if (
+    !desktop ||
+    data.warnings.some((warning) => restrictedMessage.test(warning))
+  )
+    return false;
+  const stopped = () => cancelled;
+  if (stopped()) return false;
+  try {
+    const next = await recognizeScreens(
+      video,
+      data,
+      { kind: "quick" },
+      (message) => {
+        if (!stopped())
+          update({ active: video.id, progress: prefix + message });
+      },
+      { localPath, stopped },
+    );
+    if (!next) return false;
+    data.recognition = next;
+  } catch (reason) {
+    data.recognition = {
+      ...data.recognition,
+      items: data.recognition?.items ?? [],
+      quick: {
+        key: "",
+        count: 0,
+        warnings: ["快速识别失败。" + readingError(reason)],
+      },
+    };
+  }
+  return true;
+}
+
+export async function readScreen(
+  video: Video,
+  action: ScreenAction,
+  ask: (message: string) => Promise<boolean>,
+) {
+  let changed = false;
+  const ok = await run("处理画面识别", async () => {
+    const latest = editableVideo(video);
+    const data = await readMaterials(latest.id);
+    const recognition = await recognizeScreens(
+      latest,
+      data,
+      action,
+      (progress) => update({ progress, active: latest.id }),
+      { ask },
+    );
+    if (!recognition) return;
+    await saveVideo(latest, { ...data, recognition });
+    changed = true;
+  });
+  if (!ok) throw Error(state.error || "请等待其他视频任务完成。");
+  return changed;
+}
+
 async function collect(
   video: Video,
   data: Materials,
@@ -282,13 +375,14 @@ async function collect(
     if (!prefix || !cancelled)
       update({ active: id, progress: prefix + message });
   }
-  step(localPath ? "检查本地字幕和画面" : "读取简介、置顶评论和热门评论");
+  step(localPath ? "检查本地字幕和画面" : "读取标签、简介、置顶评论和热门评论");
   const warnings: string[] = [];
   let needsSpeech = Boolean(localPath);
   if (url && !localPath) {
     videoTarget(video);
     try {
       const context = await invoke<Context>("read_bili_context", { url });
+      video = withPlatformTags(video, context.tags);
       const own = data.manualDescription;
       data.description =
         own && !context.description.includes(own)
@@ -323,6 +417,7 @@ async function collect(
           rightsConfirmed: true,
           sessdata: null,
         });
+        video = withPlatformTags(video, subtitle.tags);
         if (subtitle.transcript?.trim()) {
           data.transcript = subtitle.transcript;
           data.source = "字幕";
@@ -373,6 +468,7 @@ async function collect(
     }
   }
   data.warnings = warnings;
+  await quickScan(video, data, localPath, prefix);
   return video;
 }
 function summaryComments(data: Materials) {
@@ -422,7 +518,7 @@ export async function transcribeVideo(
   return run(
     localPath ? "正在检查内嵌字幕，缺少时转录音轨" : "优先读取 B 站字幕",
     async () => {
-      const latest = editableVideo(video);
+      let latest = editableVideo(video);
       if (!desktop) throw Error("请在 FishShow 桌面版中获取字幕。");
       if (localPath === null ? !latest.url : !localPath.trim())
         throw Error("请选择要转录的本地媒体文件。");
@@ -453,6 +549,7 @@ export async function transcribeVideo(
           undefined,
           () => update({ progress: "没有可用字幕，正在本地转录音轨" }),
         );
+        latest = withPlatformTags(latest, result.tags);
         version = {
           transcript: result.transcript,
           source: result.transcribed ? "本地转录" : "字幕",
@@ -471,7 +568,7 @@ export async function transcribeVideo(
   );
 }
 
-// A failed frame grab must not force another subtitle, comment or AI request.
+// Supplement the stills without requesting a new transcript or text summary.
 export function retryFrames(video: Video) {
   return run("补采视频画面", async () => {
     const latest = editableVideo(video);
@@ -497,7 +594,9 @@ export function retryFrames(video: Video) {
         ),
     );
     if (media.warning) warnings.push(media.warning);
-    await saveVideo(latest, { ...data, frames: media.frames, warnings });
+    const next = { ...data, frames: media.frames, warnings };
+    await quickScan(latest, next);
+    await saveVideo(latest, next);
   });
 }
 
@@ -589,6 +688,12 @@ export function processVideo(
         delete data.generatedAt;
       }
       await saveVideo(video, data);
+    } else if (
+      options.revision !== undefined &&
+      (await quickScan(video, data))
+    ) {
+      // Keep the recognition result even if the summary service subsequently fails.
+      await saveVideo(video, data);
     }
     if (options.revision !== undefined)
       await summarize(video, data, options.revision);
@@ -608,6 +713,20 @@ export function putMaterials(
     if (existing && existing.revision !== video.revision)
       throw Error("素材已在其他窗口更新，请重新打开再修改。");
     if (!materials.transcript.trim()) delete materials.transcriptPinned;
+    if (newEntry && desktop && video.url) {
+      const { url } = videoTarget(video);
+      try {
+        video = withPlatformTags(
+          video,
+          await invoke<string[]>("read_bili_tags", { url }),
+        );
+      } catch (reason) {
+        // Adding a link must also work offline.
+        update({
+          error: "未能获取 B 站标签，可在详情中重试。" + readingError(reason),
+        });
+      }
+    }
     if (localPath) await collect(video, materials, localPath);
     if (
       !newEntry &&
@@ -670,6 +789,7 @@ export async function syncVideoMaterials(
         data.digest ||
         data.description ||
         data.frames.length ||
+        data.recognition?.items.length ||
         data.comments.length
       )
         await saveVideo(video, data);
@@ -680,7 +800,6 @@ export async function syncVideoMaterials(
   return current(id);
 }
 
-let cancelled = false;
 export function cancelQueue() {
   cancelled = true;
   update({ progress: "正在完成当前步骤，随后停止", queued: false });
@@ -735,17 +854,26 @@ async function processBatchItem(
     report.details.push(name + " · 笔记已变化，已跳过。");
     return false;
   }
+  let collectedNow = false;
   if (
     !hasVideoSources(data) &&
     video.url &&
     (action.kind === "collect" || action.fetchMissing)
   ) {
     video = await collect(video, data, null, prefix);
-    const warning = data.warnings.join("；");
+    collectedNow = true;
+    const warning = [
+      ...data.warnings,
+      ...(data.recognition?.quick?.warnings ?? []),
+    ].join("；");
     if (restrictedMessage.test(warning))
       report.stopped = "平台限制访问，请稍后重试。";
-    if (!hasVideoSources(data)) throw Error(warning || "没有获取到可用素材。");
     if (!(await stillCurrent())) return;
+    if (!hasVideoSources(data)) {
+      if (video.tags?.length && video.tags !== row.video.tags)
+        await saveHeaders([{ ...row.video, tags: video.tags }]);
+      throw Error(warning || "没有获取到可用素材。");
+    }
     // Keep new materials even if the model fails or the queue stops.
     await saveVideo(video, data);
     video = current(video.id);
@@ -771,6 +899,19 @@ async function processBatchItem(
     return;
   }
   if (!(await stillCurrent()) || cancelled) return;
+  if (!collectedNow && (await quickScan(video, data, null, prefix))) {
+    if (!(await stillCurrent())) return;
+    await saveVideo(video, data);
+    video = current(video.id);
+    row = { ...row, video, persisted: true };
+    const warning = data.recognition?.quick?.warnings.join("；");
+    if (warning) {
+      report.details.push(name + " · " + warning);
+      if (restrictedMessage.test(warning))
+        report.stopped = "平台限制访问，请稍后重试。";
+    }
+  }
+  if (cancelled) return;
   const result = await generateSummary(
     video,
     data,
@@ -794,7 +935,6 @@ export function runVideoBatch(
   const label = action.kind === "collect" ? "采集" : "总结";
   return run("准备批量" + label, async () => {
     if (!desktop) throw Error("请在桌面版中批量" + label + "。");
-    cancelled = false;
     update({ queued: true, batchReport: undefined });
     const queue = await resolve(targets, state.db.videos);
     const report: BatchReport = {
@@ -886,7 +1026,6 @@ async function refresh(automatic: boolean) {
   const { keywords, hours, limit, autoCount, aiRevision, titleFilter } =
     db.prefs;
   if (!desktop || !keywords.length) throw Error("请在桌面版设置关键词。");
-  cancelled = false;
   update({ queued: true });
   const groups: { keyword: string; hits: Hit[] }[] = [];
   const noteUrls = async () =>
@@ -980,7 +1119,11 @@ async function refresh(automatic: boolean) {
     const video = await collect(current(id), data);
     await saveVideo(video, data);
     if (cancelled) break;
-    if (data.warnings.some((w) => restrictedMessage.test(w))) {
+    if (
+      [...data.warnings, ...(data.recognition?.quick?.warnings ?? [])].some(
+        (w) => restrictedMessage.test(w),
+      )
+    ) {
       await commit({
         ...state.db,
         failures: [

@@ -126,7 +126,7 @@ export function BiliImport({
           disabled={busy}
           onChange={(e) => setConsent(e.target.checked)}
         />
-        允许联网读取这个视频的字幕，无字幕时临时获取音轨并在本机转录
+        允许联网读取这个视频的字幕和标签，无字幕时临时获取音轨并在本机转录
       </label>
       {error && (
         <div className="notice error" role="alert">

@@ -10,6 +10,15 @@ pub fn read(path: &Path) -> Result<String> {
     fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
+pub fn validate_config(content: &str) -> Result<()> {
+    let value: serde_json::Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("config.json 格式无效：{e}"))?;
+    if value.get("schemaVersion").and_then(|v| v.as_u64()) != Some(1) {
+        return Err("config.schemaVersion 必须为 1".into());
+    }
+    Ok(())
+}
+
 /// Keep a plan, its index and any rollback under the same lock across app instances.
 pub fn project_writer(root: &Path) -> Result<fs::File> {
     safe_path(root, "config.json")?;
@@ -21,21 +30,39 @@ pub fn project_writer(root: &Path) -> Result<fs::File> {
     let file = fs::OpenOptions::new().create(true).truncate(false).write(true)
         .open(path).map_err(|e| e.to_string())?;
     file.lock().map_err(|e| e.to_string())?;
+    // Another window may have upgraded the project while this writer was waiting.
+    if root.ends_with(".showu") && root.with_file_name(".fishshow").try_exists().map_err(|e| e.to_string())? {
+        return Err("项目已升级，请重新打开项目后再保存。".into());
+    }
     Ok(file)
 }
 
-pub fn atomic_write(path: &Path, content: &str) -> Result<()> {
+fn staged_write(path: &Path, content: &str) -> Result<tempfile::NamedTempFile> {
     let parent = path.parent().ok_or("无父目录")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     tmp.write_all(content.as_bytes())
         .map_err(|e| e.to_string())?;
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
-    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(tmp)
+}
+
+pub fn atomic_write(path: &Path, content: &str) -> Result<()> {
+    staged_write(path, content)?.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn is_link(meta: &fs::Metadata) -> bool {
+pub fn create_missing(path: &Path, content: &str) -> Result<bool> {
+    if path.is_file() { return Ok(false); }
+    if path.exists() { return Err(format!("{} 已被目录占用", path.display())); }
+    match staged_write(path, content)?.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => Ok(false),
+        Err(e) => Err(format!("{}：{e}", path.display())),
+    }
+}
+
+pub(super) fn is_link(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -76,12 +103,11 @@ pub fn safe_path(root: &Path, relative: &str) -> Result<PathBuf> {
 }
 
 pub fn save_checked(path: &Path, content: &str, expected: Option<&str>) -> Result<()> {
-    match (path.exists(), expected) {
-        (true, Some(old)) if read(path)? == old => (),
-        (false, None) => (),
-        _ => return Err("文件已被外部修改或删除，请重新加载；草稿仍保留在编辑器。".into()),
+    match expected {
+        Some(old) if path.exists() && read(path)? == old => atomic_write(path, content),
+        None if create_missing(path, content)? => Ok(()),
+        _ => Err("文件已被外部修改或删除，请重新加载；草稿仍保留在编辑器。".into()),
     }
-    atomic_write(path, content)
 }
 
 pub fn valid_slug(slug: &str) -> bool {

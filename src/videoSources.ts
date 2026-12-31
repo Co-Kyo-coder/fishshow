@@ -164,6 +164,7 @@ export async function readSourceVideo(
   if (!(await check())) return;
   const saved = await saveReading(item, "bili", {
     transcript: result.transcript,
+    tags: result.tags,
     keepExisting: true,
   });
   window.dispatchEvent(new Event("fishshow-readings-changed"));

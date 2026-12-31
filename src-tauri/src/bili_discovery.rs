@@ -2,7 +2,9 @@
 //! as subtitle reads. No cover, description link or comment link is followed.
 use crate::{
     bili_account,
-    bili_reader::{check_api, get_json, get_json_with_device, locator, valid_bv, API, META_LIMIT},
+    bili_reader::{
+        check_api, get_json, get_json_with_device, locator, valid_bv, API, META_LIMIT, TAG_URL,
+    },
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -23,6 +25,7 @@ const MAX_SEARCH_PAGES: u32 = 10;
 pub(crate) struct SearchVideo {
     bvid: String,
     title: String,
+    tags: Vec<String>,
     author: String,
     views: u64,
     published_at: u64,
@@ -33,6 +36,7 @@ pub(crate) struct SearchVideo {
 #[derive(Serialize)]
 pub(crate) struct VideoContext {
     description: String,
+    tags: Vec<String>,
     comments: Vec<Comment>,
     warning: String,
 }
@@ -248,6 +252,53 @@ fn search_text(field: &Value) -> String {
         .replace("&amp;", "&")
 }
 
+fn tag_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    names
+        .map(str::trim)
+        .filter(|name| {
+            !name.is_empty()
+                && name.chars().count() <= 80
+                && !name.chars().any(char::is_control)
+                && seen.insert(name.to_lowercase())
+        })
+        .take(30)
+        .map(str::to_owned)
+        .collect()
+}
+
+// Tags belong to the whole video. Keep only the names, never follow
+// cover or topic URLs present in the returned tag objects.
+pub(crate) fn video_tags(
+    bv: &str,
+    fetch: impl FnOnce(&str) -> Result<Value>,
+) -> Result<Vec<String>> {
+    if !valid_bv(bv) {
+        return Err("视频 BV 号无效。".into());
+    }
+    let reply = fetch(&format!("{TAG_URL}{bv}"))?;
+    if reply["code"] != 0 {
+        check_api(&reply)?;
+    }
+    let tags = reply["data"]
+        .as_array()
+        .ok_or("B 站返回的视频标签格式异常。")?;
+    Ok(tag_names(
+        tags.iter().filter_map(|tag| tag["tag_name"].as_str()),
+    ))
+}
+
+#[tauri::command]
+pub(crate) async fn read_bili_tags(app: AppHandle, url: String) -> Result<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bv, _) = locator(&url)?;
+        let token = bili_account::session(&app)?;
+        video_tags(&bv, |api| get_json(api, token.as_deref(), META_LIMIT))
+    })
+    .await
+    .map_err(|_| "B 站标签读取任务未完成。".to_string())?
+}
+
 fn cover_url(input: &str) -> Option<String> {
     if input.len() > 2048 || input.chars().any(char::is_control) {
         return None;
@@ -280,10 +331,10 @@ fn candidate(raw: &Value, terms: &str, start: u64, end: u64) -> Option<SearchVid
     }
     let title = search_text(&raw["title"]);
     let author = search_text(&raw["author"]);
+    let tags = search_text(&raw["tag"]);
     let fields = format!(
-        "{title}\n{author}\n{}\n{}",
-        search_text(&raw["description"]),
-        search_text(&raw["tag"])
+        "{title}\n{author}\n{}\n{tags}",
+        search_text(&raw["description"])
     )
     .to_lowercase();
     if title.is_empty() || !terms.split_whitespace().all(|term| fields.contains(term)) {
@@ -292,6 +343,7 @@ fn candidate(raw: &Value, terms: &str, start: u64, end: u64) -> Option<SearchVid
     Some(SearchVideo {
         bvid: bvid.to_owned(),
         title: title.chars().take(512).collect(),
+        tags: tag_names(tags.split([',', '，'])),
         author: author.chars().take(128).collect(),
         views: number(&raw["play"])?,
         published_at,
@@ -515,6 +567,7 @@ fn context(input: &str, mut fetch: impl FnMut(&str) -> Result<Value>) -> Result<
     };
     Ok(VideoContext {
         description,
+        tags: video_tags(&bv, fetch).unwrap_or_default(),
         comments,
         warning,
     })
@@ -538,6 +591,14 @@ mod tests {
     const BV: &str = "BV1xx411c7mD";
 
     #[test]
+    #[ignore = "联网烟测，匿名读取公开示例视频的标签"]
+    fn public_video_tags() -> Result<()> {
+        let names = video_tags("BV1M741177Kg", |url| get_json(url, None, META_LIMIT))?;
+        assert!(!names.is_empty());
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "联网烟测，匿名检查公开示例视频的置顶评论"]
     fn public_pinned_comment() -> Result<()> {
         let aid = 243322853;
@@ -557,15 +618,20 @@ mod tests {
         let start = now()?.saturating_sub(86400);
         let hits =
             search(None, "AI", 24, 5, &HashSet::new()).map_err(|e| format!("匿名搜索失败，{e}"))?;
-        eprintln!("Guest search returned {} hits.", hits.len());
+        eprintln!(
+            "Guest search returned {} hits, {} with tags.",
+            hits.len(),
+            hits.iter().filter(|hit| !hit.tags.is_empty()).count()
+        );
         assert!(hits.iter().all(|hit| hit.published_at >= start));
         assert!(hits.windows(2).all(|pair| pair[0].views >= pair[1].views));
         let first = hits.first().ok_or("未取得当日匹配的视频。")?;
         let details = context(&first.bvid, |url| get_json(url, None, META_LIMIT))?;
         eprintln!(
-            "Description chars: {}, comments: {}",
+            "Description chars: {}, comments: {}, tags: {}",
             details.description.chars().count(),
-            details.comments.len()
+            details.comments.len(),
+            details.tags.len()
         );
         if !details.warning.is_empty() {
             return Err(details.warning);
@@ -629,11 +695,51 @@ mod tests {
         assert_eq!(found[0].views, 40);
         assert!(found[0].cover.is_empty());
         assert_eq!(found[1].title, "AI & 视觉");
+        assert_eq!(found[1].tags, ["教程"]);
         assert_eq!(found[1].cover, "https://i2.hdslb.com/p.jpg");
         assert_eq!(
             serde_json::to_value(&found[1]).unwrap()["publishedAt"],
             5000
         );
+    }
+
+    #[test]
+    fn search_extracts_distinct_tags_without_an_extra_request_per_video() {
+        let mut calls = 0;
+        let hits = discover("教程", 1, 5, 5000, &HashSet::new(), |_, _, _| {
+            calls += 1;
+            Ok(json!({"code":0,"data":{"result":[
+                {"bvid":BV,"pubdate":4500,"play":100,"title":"实操","tag":" AI ,<em>教程</em>，ai, , C&amp;C "},
+                {"bvid":"BV1xx411c7mE","pubdate":4500,"play":50,"title":"基础教程"}
+            ]}}))
+        }).unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(hits[0].tags, ["AI", "教程", "C&C"]);
+        assert!(hits[1].tags.is_empty());
+    }
+
+    #[test]
+    fn tags_are_scoped_to_the_video_and_cannot_redirect_the_reader() {
+        let url = format!("https://www.bilibili.com/video/{BV}?p=2");
+        let result = context(&url, |url| {
+            if url.ends_with(&format!("/view?bvid={BV}")) {
+                return Ok(json!({"code":0,"data":{"bvid":BV,"aid":123,"desc":"简介","pages":[{"page":2}]}}));
+            }
+            if url == comment_url(123) {
+                return Ok(json!({"code":0,"data":{"replies":[]}}));
+            }
+            assert_eq!(url, format!("{API}/x/web-interface/view/detail/tag?bvid={BV}"));
+            Ok(json!({"code":0,"data":[
+                {"tag_name":" AI ","jump_url":"https://example.org/"},
+                {"tag_name":"ai"},{"tag_name":"C,C++"},{"tag_name":" "},
+                {"tag_name":"a\nb"},{"tag_name":"长".repeat(81)},{"tag_name":true}
+            ]}))
+        }).unwrap();
+        assert_eq!(result.tags, ["AI", "C,C++"]);
+        assert!(result.warning.is_empty());
+        assert!(video_tags("bad&param=1", |_| panic!()).is_err());
+        assert!(video_tags(BV, |_| Ok(json!({"code":-352,"data":[]}))).is_err());
+        assert!(video_tags(BV, |_| Ok(json!({"code":0,"data":{}}))).is_err());
     }
 
     #[test]
@@ -782,7 +888,7 @@ mod tests {
             }
         })
         .unwrap();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 3);
         assert_eq!(calls[0], format!("{API}/x/web-interface/view?bvid={BV}"));
         assert_eq!(
             calls[1],
@@ -790,6 +896,7 @@ mod tests {
         );
         assert_eq!(result.description, desc);
         assert!(result.comments.is_empty());
+        assert!(result.tags.is_empty());
         assert!(result.warning.contains("暂时受限"));
         assert!(context("https://other.example/video/BV1xx411c7mD", |_| panic!()).is_err());
         assert!(context(BV, |_| Ok(json!({"code":0,"data":{"bvid":"BV1xx411c7mC"}}))).is_err());

@@ -334,6 +334,7 @@ export async function processAutoRead(
           if (!(await stillCurrent())) break;
           await saveReading(note, "bili", {
             transcript: subtitle.transcript,
+            tags: subtitle.tags,
             keepExisting: true,
           });
           saved.add(item.id);

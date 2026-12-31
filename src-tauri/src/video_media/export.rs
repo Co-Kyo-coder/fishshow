@@ -24,7 +24,7 @@ fn local(path: &Path) -> bool {
 
 // Validate the directory as well as the dialog result. The final name might
 // not exist yet, or might be a dangling symlink that must not be replaced.
-fn destination(path: &Path) -> Result<PathBuf> {
+pub(super) fn destination(path: &Path) -> Result<PathBuf> {
     if !local(path)
         || !path
             .extension()
@@ -50,7 +50,7 @@ fn destination(path: &Path) -> Result<PathBuf> {
     }
 }
 
-fn publish(output: tempfile::TempPath, target: &Path) -> Result<()> {
+pub(super) fn publish(output: tempfile::TempPath, target: &Path) -> Result<()> {
     if !fs::symlink_metadata(&output).is_ok_and(|m| m.is_file() && m.len() > 0) {
         return Err("未生成可保存的 MP4 文件。".into());
     }

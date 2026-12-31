@@ -1,6 +1,6 @@
 //! Select only the tracks returned for this authorized play URL. Signed URLs
 //! stay in memory and go to curl over stdin. No cookies or redirects on CDN requests.
-use super::{cdn_url, Result, MIB};
+use super::{cdn_url, FrameKind, Result, MIB};
 use crate::transport::{self, DownloadError, Error};
 use serde_json::Value;
 use std::{
@@ -150,11 +150,15 @@ fn urls(track: &Value) -> Vec<Url> {
 
 // Use one authorized representation for every fragment. A different CDN
 // or codec may carry its own index and incompatible byte offsets.
-pub(super) fn indexed_video(data: &Value) -> Result<(&Value, Url)> {
+pub(super) fn indexed_video(data: &Value, kind: FrameKind) -> Result<(&Value, Url)> {
     if restricted(data) || restricted(&data["dash"]) {
         return Err(DENIED.into());
     }
-    choices(data, Profile::Frames)
+    let profile = match kind {
+        FrameKind::Preview => Profile::Frames,
+        FrameKind::Recognition => Profile::Export,
+    };
+    choices(data, profile)
         .into_iter()
         .filter(|(track, combined)| {
             !combined && (track["SegmentBase"].is_object() || track["segment_base"].is_object())
@@ -353,12 +357,43 @@ mod tests {
             {"id":32,"baseUrl":"//v.bilivideo.com/preview","is_preview":true,"SegmentBase":{}},
             {"id":16,"baseUrl":"//v.bilivideo.com/valid","segment_base":{}}
         ]}});
-        assert_eq!(indexed_video(&data).unwrap().1.path(), "/valid");
+        assert_eq!(
+            indexed_video(&data, FrameKind::Preview).unwrap().1.path(),
+            "/valid"
+        );
         data["dash"]["isDrm"] = json!(true);
-        assert_eq!(indexed_video(&data).unwrap_err(), DENIED);
+        assert_eq!(
+            indexed_video(&data, FrameKind::Preview).unwrap_err(),
+            DENIED
+        );
         data["dash"]["isDrm"] = json!(false);
         data["is_preview"] = json!(1);
-        assert_eq!(indexed_video(&data).unwrap_err(), DENIED);
+        assert_eq!(
+            indexed_video(&data, FrameKind::Recognition).unwrap_err(),
+            DENIED
+        );
+    }
+
+    #[test]
+    fn recognition_prefers_indexed_hd_without_changing_normal_screenshots() {
+        let data = json!({"dash":{"video":[
+            {"id":32,"baseUrl":"//v.bilivideo.com/480","segment_base":{}},
+            {"id":120,"baseUrl":"//v.bilivideo.com/4k","segment_base":{}},
+            {"id":116,"baseUrl":"//v.bilivideo.com/drm","is_drm":1,"segment_base":{}},
+            {"id":112,"baseUrl":"//v.bilivideo.com/no-index"},
+            {"id":80,"baseUrl":"//v.bilivideo.com/1080","SegmentBase":{}}
+        ]}});
+        assert_eq!(
+            indexed_video(&data, FrameKind::Preview).unwrap().1.path(),
+            "/480"
+        );
+        assert_eq!(
+            indexed_video(&data, FrameKind::Recognition)
+                .unwrap()
+                .1
+                .path(),
+            "/1080"
+        );
     }
 
     #[test]

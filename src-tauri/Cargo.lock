@@ -780,6 +780,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "windows",
  "windows-sys 0.59.0",
 ]
 

@@ -331,6 +331,9 @@
   padding: 6px 8px;
   min-height: 36px;
 }
+.video-list-actions .shoot-video {
+  background: var(--color-yellow);
+}
 .video-delete-list {
   list-style: none;
   margin-block: 16px;
@@ -904,6 +907,85 @@
 .video-pane .daily-meta:empty {
   display: none;
 }
+.shelf-toolbar .tag-filter {
+  width: 166px;
+  padding: 6px 10px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+.shelf-toolbar .tag-filter[data-active="true"] {
+  background: var(--color-yellow);
+}
+.video-tags {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.tag-line,
+.tag-line button,
+.custom-tag {
+  display: flex;
+  align-items: center;
+}
+.tag-line {
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.tag-line strong {
+  width: 3.5em;
+}
+.tag-line button {
+  gap: 4px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  min-height: 28px;
+  text-align: left;
+}
+.tag-line .platform-tag {
+  border: 1px solid var(--ink);
+}
+.custom-tag {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--color-mint);
+  font-weight: 700;
+}
+.custom-tag button + button {
+  flex: none;
+  padding-inline: 6px;
+}
+.tag-action {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.tag-form {
+  font-size: 14px;
+}
+.tag-form p,
+.tag-form details {
+  margin-bottom: 16px;
+}
+.tag-form .video-categories {
+  max-width: 100%;
+}
+.tag-form input,
+.tag-form textarea {
+  font-size: 16px;
+}
+.tag-disclosure {
+  padding-left: 12px;
+  border-left: 4px solid var(--color-ochre);
+}
+.video-list-controls .video-list-actions .button {
+  flex: 1 1 44%;
+  gap: 5px;
+  padding-inline: 4px;
+}
 .daily-detail .daily-frames {
   margin: 16px 0 24px;
 }
@@ -927,8 +1009,7 @@
   .daily .shelf-toolbar .reading-controls:first-child {
     flex-basis: 320px;
   }
-  .daily .reading-controls .button,
-  .daily .reading-filter {
+  .daily .reading-controls .button {
     padding: 8px;
   }
   .daily .reading-toolbar .reading-controls {
@@ -955,12 +1036,16 @@
   }
   .daily .reading-controls .reading-search {
     min-width: 128px;
+    flex-basis: 100%;
   }
   .daily .shelf-toolbar .reading-controls .button {
     flex: auto;
   }
-  .daily .shelf-toolbar .reading-filter {
-    font-size: 12px;
+  .shelf-toolbar .tag-filter {
+    flex: 1;
+  }
+  .tag-form .video-categories button {
+    padding-inline: 8px;
   }
   .video-categories {
     flex: 1 1 calc(100% - 80px);

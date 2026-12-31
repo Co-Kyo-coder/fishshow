@@ -1,4 +1,5 @@
 import { openVideoDatabase as openShelf } from "./videoDatabase";
+import { normalizeTags } from "./daily/tags";
 
 export type ReadingTool = { name: string; description: string; url: string };
 
@@ -15,6 +16,8 @@ export type ReadingItem = {
 export type SavedReading = {
   id: string;
   item: ReadingItem;
+  // Subtitle imports can exist without a separate video header.
+  tags?: string[];
   origin: "local" | "bili" | "fishing";
   created?: number;
   updated: number;
@@ -34,15 +37,10 @@ export function displayedSource(origin: SavedReading["origin"]) {
   return { local: "本地字幕", bili: "B 站视频", fishing: "导入摘要" }[origin];
 }
 
-export function searchShelf(
-  rows: SavedReading[],
-  term: string,
-  withTools: boolean,
-) {
+export function searchShelf(rows: SavedReading[], term: string) {
   const terms = term.trim().toLowerCase().split(/\s+/u).filter(Boolean);
   return rows
     .filter(({ item, origin }) => {
-      if (withTools && !item.tools.length) return false;
       const content = [
         item.title,
         item.summary,
@@ -309,11 +307,15 @@ export async function saveReading(
   origin: SavedReading["origin"],
   options: {
     transcript?: string;
+    tags?: string[];
     expectedRevision?: number;
     keepExisting?: boolean;
     createOnly?: boolean;
   } = {},
 ): Promise<SavedReading> {
+  const tags = normalizeTags(options.tags)
+    .filter((tag) => Array.from(tag).length <= 80)
+    .slice(0, 30);
   const db = await openShelf();
   try {
     return await new Promise<SavedReading>((resolve, reject) => {
@@ -344,28 +346,42 @@ export async function saveReading(
           options.expectedRevision === undefined
         ) {
           result = previous;
+          if (previous.item.sourceUrl !== item.sourceUrl) return;
+          const changed =
+            tags.length > 0 &&
+            JSON.stringify(tags) !== JSON.stringify(previous.tags);
+          const update = () => {
+            result = {
+              ...previous,
+              ...(changed ? { tags } : {}),
+              created: previous.created ?? previous.updated,
+              updated: Date.now(),
+              revision: previous.revision + 1,
+            };
+            store.put(result);
+          };
           // A handwritten note may predate the first subtitle import.
           if (options.transcript) {
             const transcripts = tx.objectStore("transcripts");
             const existing = transcripts.getKey(item.id);
             existing.onsuccess = () => {
-              if (existing.result !== undefined) return;
-              transcripts.add(options.transcript, item.id);
-              result = {
-                ...previous,
-                created: previous.created ?? previous.updated,
-                updated: Date.now(),
-                revision: previous.revision + 1,
-              };
-              store.put(result);
+              if (existing.result === undefined)
+                transcripts.add(options.transcript, item.id);
+              if (changed || existing.result === undefined) update();
             };
-          }
+          } else if (changed) update();
           return;
         }
         const now = Date.now();
+        const sourceTags = tags.length
+          ? tags
+          : previous?.item.sourceUrl === item.sourceUrl
+            ? previous.tags
+            : undefined;
         result = {
           id: item.id,
           item,
+          ...(sourceTags?.length ? { tags: sourceTags } : {}),
           origin,
           created: previous?.created ?? previous?.updated ?? now,
           updated: now,
@@ -534,6 +550,21 @@ export function parseBackup(text: string): ShelfBackup {
       revision: Number(header.revision),
       edited: header.edited,
     };
+    if (header.tags !== undefined) {
+      if (
+        !Array.isArray(header.tags) ||
+        header.tags.length > 30 ||
+        header.tags.some(
+          (tag) =>
+            typeof tag !== "string" ||
+            tag.length > 160 ||
+            !tag.trim() ||
+            Array.from(tag).length > 80,
+        )
+      )
+        throw new Error("备份中的视频标签无效。");
+      record.tags = normalizeTags(header.tags);
+    }
     const transcript =
       entry.transcript === undefined
         ? undefined

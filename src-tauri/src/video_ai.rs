@@ -314,7 +314,7 @@ pub(crate) fn request_json(
     request_model(url, key, &body)
 }
 
-fn request_model(url: &Url, key: &str, body: &Value) -> Result<Vec<u8>, String> {
+pub(crate) fn request_model(url: &Url, key: &str, body: &Value) -> Result<Vec<u8>, String> {
     let mut config = format!(
         "url = {}\nheader = \"Content-Type: application/json\"\n",
         quote(url.as_str())
@@ -343,9 +343,9 @@ fn request_model(url: &Url, key: &str, body: &Value) -> Result<Vec<u8>, String> 
             Error::Start => "找不到系统 curl，无法连接模型接口",
             Error::Write => "无法传送模型请求",
             Error::Read => "无法读取模型响应",
-            Error::TooLarge => "模型响应超过 256 KB，建议缩短字幕片段",
+            Error::TooLarge => "模型响应超过 256 KB，请减少输入",
             Error::Wait => "模型请求未能结束",
-            Error::Exit(Some(28)) => "模型请求超时，可以尝试较短的字幕片段",
+            Error::Exit(Some(28)) => "模型请求超时，请稍后重试或减少输入",
             Error::Exit(Some(63)) => "模型响应超过大小限制",
             Error::Exit(_) => "模型连接失败，请检查接口地址、网络或本地模型服务",
         })?;

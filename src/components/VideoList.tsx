@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Bookmark,
+  Clapperboard,
   ListChecks,
   RefreshCw,
   Sparkles,
+  Tags,
   Trash2,
   Video as VideoIcon,
 } from "lucide-react";
@@ -125,6 +127,12 @@ function VideoLabel({ row, rank }: { row: VideoRow; rank?: number }) {
             .filter(Boolean)
             .join(" · ")}
         </small>
+        {!!(v.customTags?.length || v.tags?.length) && (
+          <small className="video-list-tags">
+            <Tags size={12} aria-hidden />
+            {[...(v.customTags ?? []), ...(v.tags ?? [])].join(" · ")}
+          </small>
+        )}
       </span>
     </>
   );
@@ -162,7 +170,7 @@ function DeleteDialog({
     >
       <p>
         将从本机视频库删除 <strong>{rows.length} 条视频</strong>
-        及其字幕、总结、截图和其他素材。
+        及其自定义标签、字幕、总结、截图和其他素材。
         {notes > 0 && <strong>同时删除 {notes} 份关联笔记及原文。</strong>}
         此操作无法撤销。
       </p>
@@ -201,37 +209,12 @@ function DeleteDialog({
   );
 }
 
-type ListProps = {
-  rows: VideoRow[];
-  currentId: string;
-  ranked: boolean;
-  filter: string | null;
-  confirmBatch?: Ask;
-  ai?: AISettings;
-  configure: () => void;
-  busy: boolean;
-  select: (video: Video, button: HTMLButtonElement) => void;
-  onRemoved: (rows: VideoRow[]) => void;
-};
-
-export function VideoList({
-  rows,
-  currentId,
-  ranked,
-  filter,
-  confirmBatch,
-  ai,
-  configure,
-  busy,
-  select,
-  onRemoved,
-}: ListProps) {
+// Keep the originally selected records for the final revision check.
+// Both the toolbar and the detail pane must target the same visible items.
+export function useVideoSelection(rows: VideoRow[], filter: string | null) {
   const [selection, setSelection] = useState<Map<string, VideoRow> | null>(
     null,
   );
-  const [review, setReview] = useState<VideoRow[]>();
-  // Keep the originally selected records for the final revision check.
-  // Filtering resets the selection so a hidden video can never be deleted.
   useLayoutEffect(() => {
     setSelection((previous) =>
       previous && filter !== null ? new Map() : null,
@@ -240,13 +223,47 @@ export function VideoList({
   const chosen = selection
     ? rows.flatMap((row) => selection.get(row.video.id) ?? [])
     : [];
+  return { selection, setSelection, chosen };
+}
+
+type ListProps = {
+  rows: VideoRow[];
+  currentId: string;
+  ranked: boolean;
+  multi: ReturnType<typeof useVideoSelection>;
+  confirmBatch?: Ask;
+  ai?: AISettings;
+  configure: () => void;
+  busy: boolean;
+  select: (video: Video, button: HTMLButtonElement) => void;
+  editTags: () => void;
+  shoot: (rows: VideoRow[]) => void;
+  onRemoved: (rows: VideoRow[]) => void;
+};
+
+export function VideoList({
+  rows,
+  currentId,
+  ranked,
+  multi,
+  confirmBatch,
+  ai,
+  configure,
+  busy,
+  select,
+  editTags,
+  shoot,
+  onRemoved,
+}: ListProps) {
+  const { selection, setSelection, chosen } = multi;
+  const [review, setReview] = useState<VideoRow[]>();
   const all = chosen.length === rows.length;
   const targets = confirmBatch ? batchTargets(chosen, "collect").length : 0;
   const summaries = confirmBatch ? batchTargets(chosen, "summarize") : [];
   async function startCollection() {
     if (!targets || busy || !confirmBatch) return;
     const ok = await confirmBatch(
-      `已选 ${chosen.length} 条，预计采集 ${targets} 条。将跳过已有素材、重复分 P 和没有可用 B 站链接的条目。请确认你有权读取这些视频。将依次获取简介、评论、字幕和画面，缺字幕时尝试本地转录，不会调用 AI 总结。`,
+      `已选 ${chosen.length} 条，预计采集 ${targets} 条。将跳过已有素材、重复分 P 和没有可用 B 站链接的条目。请确认你有权读取这些视频。将依次获取标签、简介、评论、字幕和画面，缺字幕时尝试本地转录，不会调用 AI 总结。自动快速识别画面。若启用自动图片 AI，每条另有最多 13 次图片请求，可能产生费用。`,
     );
     if (!ok) return;
     setSelection(null);
@@ -273,6 +290,7 @@ export function VideoList({
           ? "请确认你有权读取这些视频。缺少素材的 B 站视频会先采集，缺字幕时尝试本地转录。"
           : "") +
         `将把标题、字幕或转录、简介和评论发给 ${ai.model}（${ai.endpoint}）。` +
+        "将补做快速识别，可能按字幕提示读取视频片段，请确认有权读取。若启用自动图片 AI，每条另有最多 13 次图片请求。文字总结" +
         `每条最多 7 次模型请求${count > 1 ? `，合计最多 ${count * 7} 次` : ""}，可能产生费用。继续吗？`,
     );
     if (!ok) return;
@@ -331,8 +349,25 @@ export function VideoList({
                     <Sparkles size={15} />
                     批量总结
                   </button>
+                  <button
+                    className="button small shoot-video"
+                    disabled={busy || !chosen.length || chosen.length > 12}
+                    onClick={() => shoot(chosen)}
+                  >
+                    <Clapperboard size={15} />
+                    拍视频
+                  </button>
                 </>
               )}
+              <button
+                className="button small"
+                disabled={busy || !chosen.length}
+                onClick={editTags}
+                title="手动添加、AI 打标或移除标签"
+              >
+                <Tags size={15} />
+                批量打标
+              </button>
               <button
                 className="button small danger-text"
                 disabled={busy || !chosen.length}
@@ -342,6 +377,9 @@ export function VideoList({
                 删除所选
               </button>
             </div>
+            {confirmBatch && chosen.length > 12 && (
+              <small>一次拍摄最多选择 12 条视频。</small>
+            )}
             {confirmBatch && chosen.length > 0 && !summaries.length && (
               <small>所选视频已有总结，或缺少素材和可用的 B 站链接。</small>
             )}

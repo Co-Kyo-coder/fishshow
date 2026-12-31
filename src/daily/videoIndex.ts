@@ -107,10 +107,11 @@ export function videoRows(
     };
     rows.set(id, { video, note, persisted: false });
   }
-  if (transcriptIds?.size) {
-    for (const row of rows.values()) {
-      if (row.note && transcriptIds.has(row.note.id)) row.collected = true;
-    }
+  for (const row of rows.values()) {
+    if (!row.note) continue;
+    if (transcriptIds?.has(row.note.id)) row.collected = true;
+    if (!row.video.tags?.length && row.note.tags?.length)
+      row.video = { ...row.video, tags: row.note.tags };
   }
   return [...rows.values()];
 }
@@ -129,6 +130,8 @@ function sameRow(
     row.video.revision === video.revision &&
     row.video.seen === video.seen &&
     row.video.saved === video.saved &&
+    JSON.stringify(row.video.tags) === JSON.stringify(video.tags) &&
+    JSON.stringify(row.video.customTags) === JSON.stringify(video.customTags) &&
     row.note?.id === note?.id &&
     row.note?.revision === note?.revision &&
     row.note?.updated === note?.updated &&
@@ -165,7 +168,7 @@ export function batchTargets(
 
 // Check the exact rows the user confirmed under the same lock as collection.
 // A note may be edited or removed separately while the queue is running.
-async function resolveBatch(rows: VideoRow[], videos: Video[]) {
+export async function resolveBatch(rows: VideoRow[], videos: Video[]) {
   const notes = await listReadings();
   const transcripts = notes.length
     ? new Set(await listTranscriptIds())

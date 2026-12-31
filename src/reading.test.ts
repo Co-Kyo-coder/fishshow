@@ -110,7 +110,7 @@ describe("portable video notes", () => {
       ],
     },
   };
-  const exportText = (record: typeof note) =>
+  const exportText = (record: typeof note & { tags?: unknown }) =>
     JSON.stringify({
       format: "fishshow.video-library",
       version: 1,
@@ -141,6 +141,27 @@ describe("portable video notes", () => {
       "JSON 备份",
     );
   });
+  it("retains distinct source tags in backups and rejects invalid tag arrays", () => {
+    const tags = [" 王氏瓦片 ", "Tiled", "tiled", "鱼".repeat(80)];
+    const backup = parseBackup(exportText({ ...note, tags }));
+    expect(backup.entries[0].record.tags).toEqual([
+      "王氏瓦片",
+      "Tiled",
+      "鱼".repeat(80),
+    ]);
+    for (const invalid of [
+      "瓦片",
+      null,
+      [" "],
+      [123],
+      ["鱼".repeat(81)],
+      Array(31).fill("鱼"),
+    ]) {
+      expect(() => parseBackup(exportText({ ...note, tags: invalid }))).toThrow(
+        "视频标签",
+      );
+    }
+  });
   it("matches combined terms across note fields, including tools and source", () => {
     const other = {
       ...note,
@@ -148,10 +169,8 @@ describe("portable video notes", () => {
       updated: 500,
       item: { ...note.item, title: "地图", tools: [] },
     };
-    expect(searchShelf([note, other], "B 站 Tiled", true)).toEqual([note]);
-    expect(searchShelf([note, other], "地图编辑器 瓦片", false)).toEqual([
-      note,
-    ]);
-    expect(searchShelf([note, other], "", false)).toEqual([other, note]);
+    expect(searchShelf([note, other], "B 站 Tiled")).toEqual([note]);
+    expect(searchShelf([note, other], "地图编辑器 瓦片")).toEqual([note]);
+    expect(searchShelf([note, other], "")).toEqual([other, note]);
   });
 });

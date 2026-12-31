@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShowU 文档结构优化"
+  short_description: "检查并整理 ShowU 和 FishShow 的需求模块、计划索引和历史记录"
+  default_prompt: "请用 $showu-optimize-docs 优化当前项目的 ShowU 文档结构，保留原始需求与全部历史。"

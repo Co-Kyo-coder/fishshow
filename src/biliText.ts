@@ -8,6 +8,7 @@ export type BiliSubtitle = {
   title: string;
   sourceUrl: string;
   transcript: string;
+  tags?: string[];
   missing?: boolean;
   transcribed?: boolean;
 };
@@ -90,6 +91,7 @@ async function cachedBiliText(
       title: header?.title || target.id,
       sourceUrl: target.url,
       transcript: saved.transcript,
+      tags: header?.tags,
       transcribed: saved.source === "本地转录",
     };
   }
@@ -99,7 +101,12 @@ async function cachedBiliText(
     const note = findVideoNote(target, await listReadings());
     const transcript = note && (await readTranscript(note.id));
     if (note && transcript?.trim()) {
-      return { title: note.item.title, sourceUrl: target.url, transcript };
+      return {
+        title: note.item.title,
+        sourceUrl: target.url,
+        transcript,
+        tags: note.tags,
+      };
     }
   }
 }

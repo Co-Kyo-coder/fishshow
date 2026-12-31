@@ -6,6 +6,7 @@ import {
   BookOpen,
   ChevronRight,
   FilePlus2,
+  Files,
   FileText,
   FolderOpen,
   ListChecks,
@@ -37,6 +38,7 @@ type Props = {
   plans: Plan[];
   busy: boolean;
   initialized: boolean;
+  openDocumentSkill: () => void;
   openFile: (file: string) => void;
   newPlan: () => void;
   newModule: () => void;
@@ -54,6 +56,7 @@ export function ProjectOverview({
   plans,
   busy,
   initialized,
+  openDocumentSkill,
   openFile,
   newPlan,
   newModule,
@@ -143,6 +146,18 @@ export function ProjectOverview({
               <button onClick={complete} disabled={busy}>
                 <FilePlus2 size={14} />
                 补全管理文件
+              </button>
+              <button
+                disabled={busy}
+                onClick={(event) => {
+                  event.currentTarget
+                    .closest("details")
+                    ?.removeAttribute("open");
+                  openDocumentSkill();
+                }}
+              >
+                <Files size={14} />
+                文档优化技能
               </button>
               <button onClick={remove} className="danger-text" disabled={busy}>
                 从列表移除
